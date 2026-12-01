@@ -17,6 +17,7 @@ import GridView from './GridView'
 import { parseGridFile } from '../import/gridImport'
 import { rebuildLotsFromGrid } from '../agent/lotsFromGrid'
 import EmailPreviewModal from './EmailPreviewModal'
+import ReorderLotsModal from './ReorderLotsModal'
 
 export default function ValidationTab({
   submission,
@@ -37,6 +38,8 @@ export default function ValidationTab({
   const [searchByLot, setSearchByLot] = useState<Record<string, string>>({})
   const [draggingLotId, setDraggingLotId] = useState<string | null>(null)
   const [dropIndex, setDropIndex] = useState<number | null>(null)
+  const [reorderOpen, setReorderOpen] = useState(false)
+  const lastDragY = useRef(0)
   const [addingLot, setAddingLot] = useState(false)
   const [newLot, setNewLot] = useState({ title: '', cfc: '', prestation: 'fourniture_pose' as PrestationType, pages: '' })
   const [newLotError, setNewLotError] = useState<string | null>(null)
@@ -102,7 +105,7 @@ export default function ValidationTab({
   // other first is what lets you then group them. Position is tracked by comparing the pointer's Y
   // position against each card's own vertical midpoint (via lotElsRef), not by index math on the
   // move event, so the drop target stays correct as it moves under the finger.
-  function handleLotDragMove(clientY: number) {
+  function computeDropIndex(clientY: number) {
     let insertAt = submission.lots.length
     for (let i = 0; i < submission.lots.length; i++) {
       const el = lotElsRef.current.get(submission.lots[i].id)
@@ -114,6 +117,50 @@ export default function ValidationTab({
       }
     }
     setDropIndex(insertAt)
+  }
+
+  function handleLotDragMove(clientY: number) {
+    lastDragY.current = clientY
+    computeDropIndex(clientY)
+  }
+
+  // Défilement automatique pendant le glissement : près du bord haut/bas de la fenêtre la page défile
+  // (sans quoi on ne pouvait déposer que parmi les lots visibles à l'écran).
+  useEffect(() => {
+    if (!draggingLotId) return
+    const timer = window.setInterval(() => {
+      const y = lastDragY.current
+      const edge = 110
+      let dy = 0
+      if (y < edge) dy = -Math.round(8 + ((edge - y) / edge) * 26)
+      else if (y > window.innerHeight - edge) dy = Math.round(8 + ((y - (window.innerHeight - edge)) / edge) * 26)
+      if (dy !== 0) {
+        window.scrollBy(0, dy)
+        computeDropIndex(y)
+      }
+    }, 16)
+    return () => window.clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draggingLotId, submission.lots])
+
+  function moveLot(from: number, to: number) {
+    if (from === to || from < 0 || to < 0 || from >= submission.lots.length || to >= submission.lots.length) return
+    const lots = [...submission.lots]
+    const [moved] = lots.splice(from, 1)
+    lots.splice(to, 0, moved)
+    onUpdate({ ...submission, lots })
+  }
+
+  /** Suppression d'un lot mal identifié (les zones détectées restent, comme dans l'onglet « Lots »). */
+  function deleteLot(lotId: string) {
+    const lot = submission.lots.find((l) => l.id === lotId)
+    if (!lot) return
+    const sent = lot.followUp.some((f) => f.status === 'envoye')
+    const msg = sent
+      ? `Ce lot a DÉJÀ été envoyé à des fournisseurs. Le supprimer efface aussi son suivi (offres, relances).\n\nSupprimer quand même « ${lot.title} » ?`
+      : `Supprimer le lot « ${lot.title} » ?`
+    if (!window.confirm(msg)) return
+    onUpdate({ ...submission, lots: submission.lots.filter((l) => l.id !== lotId) })
   }
 
   function handleLotDragEnd() {
@@ -302,38 +349,47 @@ export default function ValidationTab({
   function mergeLotIntoPrevious(lotId: string) {
     const idx = submission.lots.findIndex((l) => l.id === lotId)
     if (idx <= 0) return
-    const prev = submission.lots[idx - 1]
-    const current = submission.lots[idx]
+    mergeLots([submission.lots[idx - 1].id, lotId])
+  }
 
-    const mergedSuppliers = [...prev.suppliers]
-    for (const s of current.suppliers) {
-      if (!mergedSuppliers.some((x) => x.supplierId === s.supplierId)) mergedSuppliers.push(s)
-    }
-    const mergedFollowUp = [...prev.followUp]
-    for (const f of current.followUp) {
-      if (!mergedFollowUp.some((x) => x.supplierId === f.supplierId)) mergedFollowUp.push(f)
+  /** Fusionne plusieurs lots (n'importe lesquels) dans celui qui est le plus haut dans la liste. */
+  function mergeLots(ids: string[]) {
+    const chosen = submission.lots.filter((l) => ids.includes(l.id))
+    if (chosen.length < 2) return
+    const [base, ...others] = chosen
+
+    const mergedSuppliers = [...base.suppliers]
+    const mergedFollowUp = [...base.followUp]
+    for (const o of others) {
+      for (const s of o.suppliers) {
+        if (!mergedSuppliers.some((x) => x.supplierId === s.supplierId)) mergedSuppliers.push(s)
+      }
+      for (const f of o.followUp) {
+        if (!mergedFollowUp.some((x) => x.supplierId === f.supplierId)) mergedFollowUp.push(f)
+      }
     }
 
     const mergedRaw: Lot = {
-      ...prev,
-      pages: Array.from(new Set([...prev.pages, ...current.pages])).sort((a, b) => a - b),
-      positionCount: prev.positionCount + current.positionCount,
-      zoneIds: [...prev.zoneIds, ...current.zoneIds],
-      categories: Array.from(new Set([...prev.categories, ...current.categories])),
+      ...base,
+      pages: Array.from(new Set(chosen.flatMap((l) => l.pages))).sort((a, b) => a - b),
+      positionCount: chosen.reduce((n, l) => n + l.positionCount, 0),
+      zoneIds: chosen.flatMap((l) => l.zoneIds),
+      categories: Array.from(new Set(chosen.flatMap((l) => l.categories))),
       suppliers: mergedSuppliers,
       followUp: mergedFollowUp,
-      redactions: [...(prev.redactions ?? []), ...(current.redactions ?? [])],
+      redactions: chosen.flatMap((l) => l.redactions ?? []),
     }
-    // un même fournisseur présent dans les deux lots (même sous des catégories différentes) n'est gardé qu'une fois
+    // un même fournisseur présent dans plusieurs lots (même sous des catégories différentes) n'est gardé qu'une fois
     const merged = dedupeLotSuppliers(mergedRaw)
     const { subject, body } = buildLotEmail(merged, submission.info)
     merged.emailSubject = subject
     merged.emailBody = body
     merged.emailGeneratedAt = new Date().toISOString()
 
+    const dropIds = new Set(others.map((l) => l.id))
     onUpdate({
       ...submission,
-      lots: submission.lots.map((l) => (l.id === prev.id ? merged : l)).filter((l) => l.id !== current.id),
+      lots: submission.lots.map((l) => (l.id === base.id ? merged : l)).filter((l) => !dropIds.has(l.id)),
     })
   }
 
@@ -414,6 +470,13 @@ export default function ValidationTab({
         >
           ✓ Tout valider
         </button>
+        <button
+          className="btn-secondary !py-1"
+          title="Vue compacte : déplacer un lot loin dans la liste, grouper plusieurs lots, supprimer un lot"
+          onClick={() => setReorderOpen(true)}
+        >
+          ↕ Réorganiser / grouper les lots
+        </button>
       </div>
 
       <details className="card !p-3">
@@ -470,6 +533,22 @@ export default function ValidationTab({
                 onDragEnd={handleLotDragEnd}
               />
               <button
+                className="text-slate-400 hover:text-slate-700 disabled:opacity-30 text-sm leading-none"
+                title="Monter ce lot d'un cran"
+                disabled={idx === 0}
+                onClick={() => moveLot(idx, idx - 1)}
+              >
+                ▲
+              </button>
+              <button
+                className="text-slate-400 hover:text-slate-700 disabled:opacity-30 text-sm leading-none"
+                title="Descendre ce lot d'un cran"
+                disabled={idx === submission.lots.length - 1}
+                onClick={() => moveLot(idx, idx + 1)}
+              >
+                ▼
+              </button>
+              <button
                 title="Voir le PDF et la zone détectée pour ce lot"
                 className="text-slate-400 hover:text-indigo-600 text-lg leading-none"
                 onClick={() => setPreviewLot(lot)}
@@ -499,6 +578,13 @@ export default function ValidationTab({
                 </label>
               )}
               <div className="flex gap-2 ml-auto">
+                <button
+                  className="btn-secondary !py-1 !text-red-600"
+                  title="Supprimer ce lot (mal identifié)"
+                  onClick={() => deleteLot(lot.id)}
+                >
+                  🗑 Supprimer
+                </button>
                 <button
                   className={`!py-1 ${lot.validated ? 'btn-secondary' : 'btn-primary'}`}
                   title="Valider la liste de fournisseurs de ce lot : le lot devient disponible pour l'onglet « Envoi par fournisseur »"
@@ -644,6 +730,16 @@ export default function ValidationTab({
 
       {submission.lots.length === 0 && (
         <p className="text-slate-500 text-sm">Aucun lot — importez un PDF dans l'onglet 1.</p>
+      )}
+
+      {reorderOpen && (
+        <ReorderLotsModal
+          lots={submission.lots}
+          onMove={moveLot}
+          onMerge={mergeLots}
+          onDelete={deleteLot}
+          onClose={() => setReorderOpen(false)}
+        />
       )}
 
       {previewLot && submission.pdfData && (
