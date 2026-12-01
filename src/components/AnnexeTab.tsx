@@ -72,6 +72,13 @@ export default function AnnexeTab() {
         </li>
         <li>Les quantités sont lues telles qu'enregistrées dans le fichier (résultat des formules).</li>
         <li>
+          <strong>Ajouter une ligne</strong> : les lignes du fichier non colorées (ou colorées dans un autre lot) ne
+          sont pas perdues. Dans l'aperçu d'un lot (🔍 ou « Prévisualiser »), « ＋ Ajouter une ligne » liste toutes les
+          lignes du fichier (filtre par mots ou n° de position) ; les lignes cochées rejoignent le lot et le PDF du lot
+          est régénéré. Une ligne se retire avec ✕ (un lot garde au moins une ligne). Aucune page de garde n'est
+          ajoutée aux PDF d'un Excel.
+        </li>
+        <li>
           Un Excel n'a pas de pages : l'outil génère un PDF de soumission (une section par lot : n° de position,
           désignation, unité, quantités — jamais de prix) qui sert d'aperçu et de pièce jointe à la demande de prix.
         </li>

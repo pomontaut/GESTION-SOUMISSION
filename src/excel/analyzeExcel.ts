@@ -1,7 +1,7 @@
 import type { Cell, CellValue, Worksheet } from 'exceljs'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 import type { PDFFont } from 'pdf-lib'
-import type { DetectedZone, Lot, PrestationType } from '../types'
+import type { DetectedZone, ExcelPosition, ExcelSource, Lot, PrestationType } from '../types'
 import { uid } from '../types'
 import { suggestCategories } from '../data/categorize'
 import type { AnalyzeResult } from '../pdf/analyze'
@@ -21,17 +21,7 @@ import type { AnalyzeResult } from '../pdf/analyze'
  * lot joint aux demandes de prix et l'agent acheteur fonctionnent comme pour un PDF importé.
  */
 
-interface ParsedPosition {
-  code: string
-  designation: string
-  unit: string
-  qty: { label: string; value: string }[]
-  color: 'jaune' | 'autre' | null
-  chapterCode: string
-  chapterTitle: string
-  subCode: string
-  subTitle: string
-}
+type ParsedPosition = ExcelPosition
 
 interface Columns {
   headerRow: number
@@ -171,6 +161,7 @@ export function parseExcelPositions(ws: Worksheet, cols: Columns): ParsedPositio
       continue
     }
     out.push({
+      id: uid(),
       code,
       designation,
       unit,
@@ -237,13 +228,13 @@ interface LotDraft {
 async function buildSubmissionPdf(
   drafts: LotDraft[],
   sheetName: string,
-): Promise<{ data: ArrayBuffer; pagesByKey: Map<string, number[]>; positionPage: Map<ParsedPosition, number> }> {
+): Promise<{ data: ArrayBuffer; pagesByKey: Map<string, number[]>; positionPage: Map<string, number> }> {
   const pdf = await PDFDocument.create()
   pdf.setKeywords([EXCEL_PDF_MARKER])
   const font = await pdf.embedFont(StandardFonts.Helvetica)
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold)
   const pagesByKey = new Map<string, number[]>()
-  const positionPage = new Map<ParsedPosition, number>()
+  const positionPage = new Map<string, number>() // `${lotKey}|${positionId}` → page
 
   const qtyLabels = (d: LotDraft) => (d.positions[0]?.qty ?? []).map((q) => q.label)
 
@@ -297,7 +288,7 @@ async function buildSubmissionPdf(
       lines.forEach((l, i) => page.drawText(l, { x: desX, y: y - i * 10, size: 8, font }))
       page.drawText(safe(p.unit, font), { x: unitX, y, size: 8, font })
       p.qty.forEach((q, i) => page.drawText(safe(q.value, font), { x: qtyStart + i * qtyColW, y, size: 8, font }))
-      positionPage.set(p, pdf.getPageCount())
+      positionPage.set(`${d.key}|${p.id}`, pdf.getPageCount())
       y -= h
     }
     pagesByKey.set(d.key, pages)
@@ -308,9 +299,138 @@ async function buildSubmissionPdf(
   return { data, pagesByKey, positionPage }
 }
 
+/**
+ * (Re)génère le PDF de soumission d'un Excel à partir des lignes de chaque lot (les zones du lot
+ * portant un `positionId`) : appelée à l'import et à chaque « Ajouter / retirer une ligne ».
+ * Met à jour les pages des lots et des zones ; les zones masquées (redactions) d'un lot sont
+ * reportées sur ses nouvelles pages si le nombre de pages est inchangé, sinon abandonnées.
+ */
+export async function layoutExcelLots(
+  excel: ExcelSource,
+  lots: Lot[],
+  zones: DetectedZone[],
+): Promise<{ pdfData: ArrayBuffer; lots: Lot[]; zones: DetectedZone[] }> {
+  const zoneById = new Map(zones.map((z) => [z.id, z]))
+  const order = new Map(excel.positions.map((p, i) => [p.id, i]))
+  const posById = new Map(excel.positions.map((p) => [p.id, p]))
+
+  const drafts: LotDraft[] = []
+  for (const lot of lots) {
+    const seen = new Set<string>()
+    const positions: ParsedPosition[] = []
+    for (const zid of lot.zoneIds) {
+      const pid = zoneById.get(zid)?.positionId
+      const pos = pid ? posById.get(pid) : undefined
+      if (pos && !seen.has(pos.id)) {
+        seen.add(pos.id)
+        positions.push(pos)
+      }
+    }
+    if (positions.length === 0) continue
+    positions.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
+    drafts.push({
+      key: lot.id,
+      color: lot.prestationType === 'fourniture' ? 'jaune' : 'autre',
+      chapterCode: lot.chapterCode,
+      chapterTitle: lot.chapterTitle,
+      subCode: lot.subChapterCode,
+      subTitle: lot.subChapterTitle,
+      positions,
+    })
+  }
+
+  const { data, pagesByKey, positionPage } = await buildSubmissionPdf(drafts, excel.sheetName)
+
+  const newZones = zones.map((z) => ({ ...z }))
+  const newZoneById = new Map(newZones.map((z) => [z.id, z]))
+  const newLots = lots.map((lot): Lot => {
+    const pages = pagesByKey.get(lot.id)
+    if (!pages) return lot
+    for (const zid of lot.zoneIds) {
+      const z = newZoneById.get(zid)
+      if (z?.positionId) z.page = positionPage.get(`${lot.id}|${z.positionId}`) ?? z.page
+    }
+    let redactions = lot.redactions
+    if (redactions?.length) {
+      redactions =
+        pages.length === lot.pages.length
+          ? redactions.flatMap((r) => {
+              const i = lot.pages.indexOf(r.page)
+              return i >= 0 ? [{ ...r, page: pages[i] }] : []
+            })
+          : []
+    }
+    return {
+      ...lot,
+      pages,
+      positionCount: lot.zoneIds.filter((id) => newZoneById.get(id)?.positionId).length,
+      redactions,
+    }
+  })
+  return { pdfData: data, lots: newLots, zones: newZones }
+}
+
+/**
+ * « Ajouter / retirer une ligne » : remplace l'ensemble des lignes Excel d'un lot (`positionIds`),
+ * puis régénère le PDF de soumission (pages de tous les lots recalculées).
+ */
+export async function setLotExcelLines(
+  excel: ExcelSource,
+  lots: Lot[],
+  zones: DetectedZone[],
+  lotId: string,
+  positionIds: string[],
+): Promise<{ pdfData: ArrayBuffer; lots: Lot[]; zones: DetectedZone[] }> {
+  const lot = lots.find((l) => l.id === lotId)
+  if (!lot) throw new Error('Lot introuvable')
+  const color = lot.prestationType === 'fourniture' ? 'jaune' : 'autre'
+  const zoneById = new Map(zones.map((z) => [z.id, z]))
+  const posById = new Map(excel.positions.map((p) => [p.id, p]))
+  const wanted = new Set(positionIds)
+
+  const keptZoneIds: string[] = []
+  const removed = new Set<string>()
+  const have = new Set<string>()
+  for (const zid of lot.zoneIds) {
+    const z = zoneById.get(zid)
+    if (!z?.positionId) {
+      keptZoneIds.push(zid)
+    } else if (wanted.has(z.positionId) && !have.has(z.positionId)) {
+      keptZoneIds.push(zid)
+      have.add(z.positionId)
+    } else {
+      removed.add(zid)
+    }
+  }
+  const added: DetectedZone[] = []
+  for (const pid of positionIds) {
+    const pos = posById.get(pid)
+    if (!pos || have.has(pid)) continue
+    have.add(pid)
+    const z: DetectedZone = {
+      id: uid(),
+      page: 0,
+      chapterCode: pos.chapterCode,
+      chapterTitle: pos.chapterTitle,
+      subChapterCode: pos.subCode,
+      subChapterTitle: pos.subTitle,
+      cfcCode: excel.cfc,
+      text: pos.designation,
+      color,
+      positionId: pos.id,
+    }
+    added.push(z)
+    keptZoneIds.push(z.id)
+  }
+  const nextZones = [...zones.filter((z) => !removed.has(z.id)), ...added]
+  const nextLots = lots.map((l) => (l.id === lotId ? { ...l, zoneIds: keptZoneIds } : l))
+  return layoutExcelLots(excel, nextLots, nextZones)
+}
+
 export interface ExcelAnalyzeResult extends AnalyzeResult {
   pdfData: ArrayBuffer
   sheetName: string
+  excel: ExcelSource
 }
 
 export async function analyzeSubmissionExcel(data: ArrayBuffer): Promise<ExcelAnalyzeResult> {
@@ -327,69 +447,70 @@ export async function analyzeSubmissionExcel(data: ArrayBuffer): Promise<ExcelAn
   }
   if (!best) throw new Error("Aucune feuille de soumission trouvée (colonnes « N° pos. », « Désignation », « Unité », « Qté »).")
 
-  const positions = parseExcelPositions(best.ws, best.cols).filter((p) => p.color)
+  const all = parseExcelPositions(best.ws, best.cols)
   const sheetName = best.ws.name
   const cfc = (sheetName.match(/CAN\s*(\d+)/i) ?? sheetName.match(/(\d{3})/))?.[1] ?? ''
+  const excel: ExcelSource = { sheetName, cfc, positions: all }
 
-  const groups = new Map<string, LotDraft>()
-  for (const p of positions) {
-    const color = p.color!
-    const key = `${color}|${p.chapterCode}|${p.subCode}`
+  const groups = new Map<string, { color: 'jaune' | 'autre'; positions: ParsedPosition[] }>()
+  for (const p of all) {
+    if (!p.color) continue
+    const key = `${p.color}|${p.chapterCode}|${p.subCode}`
     const g = groups.get(key)
     if (g) g.positions.push(p)
-    else
-      groups.set(key, {
-        key,
-        color,
-        chapterCode: p.chapterCode,
-        chapterTitle: p.chapterTitle,
-        subCode: p.subCode,
-        subTitle: p.subTitle,
-        positions: [p],
-      })
+    else groups.set(key, { color: p.color, positions: [p] })
   }
-  const drafts = Array.from(groups.values())
-
-  const { data: pdfData, pagesByKey, positionPage } = await buildSubmissionPdf(drafts, sheetName)
 
   const zones: DetectedZone[] = []
-  const lots: Lot[] = drafts.map((d): Lot => {
+  const lots: Lot[] = Array.from(groups.values()).map((g): Lot => {
+    const first = g.positions[0]
     const zoneIds: string[] = []
-    for (const p of d.positions) {
+    for (const p of g.positions) {
       const id = uid()
       zoneIds.push(id)
       zones.push({
         id,
-        page: positionPage.get(p) ?? 1,
-        chapterCode: d.chapterCode,
-        chapterTitle: d.chapterTitle,
-        subChapterCode: d.subCode,
-        subChapterTitle: d.subTitle,
+        page: 0, // fixé par layoutExcelLots
+        chapterCode: p.chapterCode,
+        chapterTitle: p.chapterTitle,
+        subChapterCode: p.subCode,
+        subChapterTitle: p.subTitle,
         cfcCode: cfc,
         text: p.designation,
-        color: d.color,
+        color: g.color,
+        positionId: p.id,
       })
     }
-    const title = d.subCode ? `${d.chapterCode} ${d.chapterTitle} — ${d.subCode} ${d.subTitle}` : `${d.chapterCode} ${d.chapterTitle}`
-    const sample = d.positions.map((p) => p.designation.slice(0, 200)).join(' ').slice(0, 800)
+    const title = first.subCode
+      ? `${first.chapterCode} ${first.chapterTitle} — ${first.subCode} ${first.subTitle}`
+      : `${first.chapterCode} ${first.chapterTitle}`
+    const sample = g.positions.map((p) => p.designation.slice(0, 200)).join(' ').slice(0, 800)
     return {
       id: uid(),
       title,
       cfcCode: cfc,
-      chapterCode: d.chapterCode,
-      chapterTitle: d.chapterTitle,
-      subChapterCode: d.subCode,
-      subChapterTitle: d.subTitle,
-      prestationType: (d.color === 'jaune' ? 'fourniture' : 'fourniture_pose') as PrestationType,
-      pages: pagesByKey.get(d.key) ?? [1],
+      chapterCode: first.chapterCode,
+      chapterTitle: first.chapterTitle,
+      subChapterCode: first.subCode,
+      subChapterTitle: first.subTitle,
+      prestationType: (g.color === 'jaune' ? 'fourniture' : 'fourniture_pose') as PrestationType,
+      pages: [],
       positionCount: zoneIds.length,
       zoneIds,
       validated: false,
-      categories: suggestCategories(`${title} ${d.chapterTitle} ${d.subTitle} ${sample}`),
+      categories: suggestCategories(`${title} ${first.chapterTitle} ${first.subTitle} ${sample}`),
       suppliers: [],
       followUp: [],
     }
   })
 
-  return { zones, lots, numPages: lots.reduce((n, l) => n + l.pages.length, 0), pdfData, sheetName }
+  const laid = await layoutExcelLots(excel, lots, zones)
+  return {
+    zones: laid.zones,
+    lots: laid.lots,
+    numPages: laid.lots.reduce((n, l) => n + l.pages.length, 0),
+    pdfData: laid.pdfData,
+    sheetName,
+    excel,
+  }
 }

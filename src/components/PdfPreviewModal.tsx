@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import type { Lot, PdfRedaction } from '../types'
 import { extractLotPdf } from '../pdf/extractPages'
 import PdfPagesBar from './PdfPagesBar'
+import ExcelLinesBar from './ExcelLinesBar'
+import type { ExcelLinesEditor } from './ExcelLinesBar'
 import PdfRedactionEditor from './PdfRedactionEditor'
 
 export default function PdfPreviewModal({
@@ -10,6 +12,7 @@ export default function PdfPreviewModal({
   onClose,
   onRedactionsChange,
   onPagesChange,
+  excelEditor,
 }: {
   lot: Lot
   pdfData: ArrayBuffer
@@ -18,6 +21,8 @@ export default function PdfPreviewModal({
   onRedactionsChange?: (redactions: PdfRedaction[]) => void
   /** When provided, the preview offers to add/remove source pages of the lot by hand. */
   onPagesChange?: (pages: number[]) => void
+  /** Soumission importée d'un Excel : « Ajouter une ligne » remplace la saisie manuelle de pages. */
+  excelEditor?: ExcelLinesEditor
 }) {
   const [editing, setEditing] = useState(false)
   const [url, setUrl] = useState<string | null>(null)
@@ -61,7 +66,11 @@ export default function PdfPreviewModal({
             </button>
           </div>
         </div>
-        {onPagesChange && <PdfPagesBar lot={lot} pdfData={pdfData} onPagesChange={onPagesChange} />}
+        {excelEditor ? (
+          <ExcelLinesBar lot={lot} editor={excelEditor} />
+        ) : (
+          onPagesChange && <PdfPagesBar lot={lot} pdfData={pdfData} onPagesChange={onPagesChange} />
+        )}
         <div className="flex-1 bg-slate-100">
           {error && <p className="p-4 text-sm text-red-600">{error}</p>}
           {url && <iframe title="Prévisualisation du lot" src={url} className="w-full h-full border-0" />}

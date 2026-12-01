@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { Lot, PdfRedaction, Submission } from '../types'
 import PdfPagesBar from './PdfPagesBar'
+import ExcelLinesBar from './ExcelLinesBar'
+import type { ExcelLinesEditor } from './ExcelLinesBar'
 import { extractLotPdf } from '../pdf/extractPages'
 import { sendLotEmailNow } from '../email/sendLotNow'
 import PdfRedactionEditor from './PdfRedactionEditor'
@@ -15,6 +17,7 @@ export default function EmailPreviewModal({
   onSent,
   onRedactionsChange,
   onPagesChange,
+  excelEditor,
 }: {
   lot: Lot
   submission: Submission
@@ -25,6 +28,7 @@ export default function EmailPreviewModal({
   onSent: (subject: string, body: string) => void
   onRedactionsChange: (redactions: PdfRedaction[]) => void
   onPagesChange?: (pages: number[]) => void
+  excelEditor?: ExcelLinesEditor
 }) {
   const [editingZones, setEditingZones] = useState(false)
   const [subject, setSubject] = useState(initialSubject)
@@ -120,7 +124,8 @@ export default function EmailPreviewModal({
                 <span className="text-xs text-slate-500">Efface un titre ou toute zone avant l'envoi.</span>
               </div>
             )}
-            {submission.pdfData && onPagesChange && (
+            {submission.pdfData && excelEditor && <ExcelLinesBar lot={lot} editor={excelEditor} />}
+            {submission.pdfData && !excelEditor && onPagesChange && (
               <PdfPagesBar lot={lot} pdfData={submission.pdfData} onPagesChange={onPagesChange} compact />
             )}
             {pdfError && <p className="p-4 text-sm text-red-600">{pdfError}</p>}

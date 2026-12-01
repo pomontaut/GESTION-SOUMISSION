@@ -72,6 +72,28 @@ export interface DetectedZone {
   cfcCode: string // e.g. "241"
   text: string
   color: 'jaune' | 'autre'
+  /** Soumission Excel : id de la position source (`Submission.excel.positions`). */
+  positionId?: string
+}
+
+/** Soumission importée d'un Excel : une ligne (position) du fichier, colorée ou non. */
+export interface ExcelPosition {
+  id: string
+  code: string // n° de position, ex. « 300.110 »
+  designation: string
+  unit: string
+  qty: { label: string; value: string }[] // quantités (jamais de prix)
+  color: 'jaune' | 'autre' | null // null = ligne sans couleur (non retenue d'office)
+  chapterCode: string
+  chapterTitle: string
+  subCode: string
+  subTitle: string
+}
+
+export interface ExcelSource {
+  sheetName: string
+  cfc: string
+  positions: ExcelPosition[] // TOUTES les positions de la feuille, dans l'ordre du fichier
 }
 
 export interface SupplierAssignment {
@@ -167,6 +189,8 @@ export interface Submission {
   info: SubmissionInfo
   pdfFileName?: string
   pdfData?: ArrayBuffer
+  /** Présent seulement pour une soumission importée d'un Excel (permet « Ajouter une ligne »). */
+  excel?: ExcelSource
   zones: DetectedZone[]
   lots: Lot[]
 }
