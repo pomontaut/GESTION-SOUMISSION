@@ -57,6 +57,37 @@ export default function AnnexeTab() {
         être sourcés ensemble.
       </p>
 
+      <h4 className="font-semibold text-slate-700 mt-4">5. Soumissions au format Excel (.xlsx)</h4>
+      <p className="text-sm text-slate-600">
+        Même convention de couleurs que pour les PDF, lue directement dans le <strong>fond des cellules</strong> :
+        jaune = fourniture uniquement, tout autre fond coloré = fourniture et pose, sans fond = position non
+        concernée. L'outil choisit la feuille qui contient les colonnes « N° pos. », « Désignation », « Unité » et
+        « Qté… » (les autres feuilles — récapitulatif, métrés — sont ignorées) :
+      </p>
+      <ul className="text-sm text-slate-600 list-disc pl-5">
+        <li>
+          Une ligne sans unité ni quantité (ex. « 100 Terrassement ») est un titre de chapitre : les positions
+          colorées d'un même chapitre et d'une même couleur forment un lot. Un titre de chapitre en jaune = tout le
+          chapitre en un lot « fourniture ».
+        </li>
+        <li>Les quantités sont lues telles qu'enregistrées dans le fichier (résultat des formules).</li>
+        <li>
+          <strong>Ajouter une ligne</strong> : les lignes du fichier non colorées (ou colorées dans un autre lot) ne
+          sont pas perdues. Dans l'aperçu d'un lot (🔍 ou « Prévisualiser »), « ＋ Ajouter une ligne » liste toutes les
+          lignes du fichier (filtre par mots ou n° de position) ; les lignes cochées rejoignent le lot et le PDF du lot
+          est régénéré. Une ligne se retire avec ✕ (un lot garde au moins une ligne). Aucune page de garde n'est
+          ajoutée aux PDF d'un Excel.
+        </li>
+        <li>
+          Un Excel n'a pas de pages : l'outil génère un PDF de soumission (une section par lot : n° de position,
+          désignation, unité, quantités — jamais de prix) qui sert d'aperçu et de pièce jointe à la demande de prix.
+        </li>
+        <li>
+          Les couleurs « de thème » Office sont considérées comme « fourniture et pose » (seul le jaune est
+          distingué) ; vérifiez les lots proposés à l'onglet suivant.
+        </li>
+      </ul>
+
       <h4 className="font-semibold text-slate-700 mt-4">4. Soumissions privées sans texte ni annotation (OCR)</h4>
       <p className="text-sm text-slate-600">
         Certains PDF de soumissions privées ne contiennent ni texte sélectionnable (le devis a été « aplati » à
