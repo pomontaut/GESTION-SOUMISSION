@@ -1,9 +1,14 @@
 import { PDFDocument } from 'pdf-lib'
 import type { PdfRedaction } from '../types'
 import { pdfjsLib } from './pdfjs'
+import { EXCEL_PDF_MARKER } from '../excel/analyzeExcel'
 
 const REDACT_RENDER_SCALE = 2
 const REDACT_JPEG_QUALITY = 0.9
+
+function isExcelGenerated(doc: PDFDocument): boolean {
+  return (doc.getKeywords() ?? '').includes(EXCEL_PDF_MARKER)
+}
 
 /**
  * Builds the PDF of a lot from the source document. Pages carrying redactions are really
@@ -22,6 +27,9 @@ export async function extractLotPdf(
 ): Promise<Uint8Array> {
   const srcDoc = await PDFDocument.load(sourceData.slice(0))
   const outDoc = await PDFDocument.create()
+  // Soumission importée d'un Excel : le PDF est généré lot par lot, sa page 1 est le début du premier
+  // lot et non une page de garde - jamais de page de garde ajoutée.
+  if (isExcelGenerated(srcDoc)) withCover = false
   const withFirst = withCover && !pages.includes(1) ? [1, ...pages] : pages
   const indices = withFirst.map((p) => p - 1).filter((i) => i >= 0 && i < srcDoc.getPageCount())
   const redactedPages = new Set(redactions.map((r) => r.page))
@@ -67,6 +75,15 @@ export async function extractLotsPdf(
   lots: Array<{ pages: number[]; redactions?: PdfRedaction[] }>,
 ): Promise<Uint8Array> {
   const outDoc = await PDFDocument.create()
+  if (isExcelGenerated(await PDFDocument.load(sourceData.slice(0)))) {
+    // Excel : aucune page de garde, toutes les pages de chaque lot (propres à ce lot)
+    for (const lot of lots) {
+      if (lot.pages.length === 0) continue
+      const part = await PDFDocument.load(await extractLotPdf(sourceData, lot.pages, lot.redactions, false))
+      ;(await outDoc.copyPages(part, part.getPageIndices())).forEach((p) => outDoc.addPage(p))
+    }
+    return outDoc.save()
+  }
   // page de garde une seule fois, puis les pages de chaque lot (sans la répéter)
   const cover = await extractLotPdf(
     sourceData,

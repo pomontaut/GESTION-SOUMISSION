@@ -187,6 +187,9 @@ export function parseExcelPositions(ws: Worksheet, cols: Columns): ParsedPositio
 
 // ---------- PDF de soumission généré (sans prix) ----------
 
+/** Repère inscrit dans les mots-clés du PDF généré : sert à ne PAS ajouter de page de garde (voir extractPages.ts). */
+export const EXCEL_PDF_MARKER = 'induni-soumission-excel'
+
 const PAGE_W = 595
 const PAGE_H = 842
 const MARGIN = 40
@@ -236,6 +239,7 @@ async function buildSubmissionPdf(
   sheetName: string,
 ): Promise<{ data: ArrayBuffer; pagesByKey: Map<string, number[]>; positionPage: Map<ParsedPosition, number> }> {
   const pdf = await PDFDocument.create()
+  pdf.setKeywords([EXCEL_PDF_MARKER])
   const font = await pdf.embedFont(StandardFonts.Helvetica)
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold)
   const pagesByKey = new Map<string, number[]>()
