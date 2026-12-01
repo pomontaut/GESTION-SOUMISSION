@@ -126,29 +126,24 @@ export default function ExtractionTab({
     setOcrProgress(null)
     try {
       const buffer = await file.arrayBuffer()
-      if (isExcelFile(file)) {
-        const result = await analyzeSubmissionExcel(buffer)
-        onUpdate({
-          ...submission,
-          name: submission.info.projectName || file.name.replace(/\.xlsx$/i, ''),
-          pdfFileName: file.name,
-          pdfData: result.pdfData,
-          zones: result.zones,
-          lots: result.lots,
-        })
-        return
+      // Excel : un PDF de soumission est généré (une section par lot) et sert de « PDF d'origine » ;
+      // ensuite le traitement est identique à celui d'un PDF (fournisseurs proposés + e-mails préparés).
+      const excel = isExcelFile(file) ? await analyzeSubmissionExcel(buffer) : null
+      let result: { zones: typeof submission.zones; lots: typeof submission.lots }
+      if (excel) result = excel
+      else {
+        const hasText = await pdfHasExtractableText(buffer)
+        result = hasText
+          ? await analyzeSubmissionPdf(buffer)
+          : await analyzeSubmissionPdfOcr(buffer, (page, total) => setOcrProgress({ page, total }))
       }
-      const hasText = await pdfHasExtractableText(buffer)
-      const result = hasText
-        ? await analyzeSubmissionPdf(buffer)
-        : await analyzeSubmissionPdfOcr(buffer, (page, total) => setOcrProgress({ page, total }))
       const [suppliers, learnings, rules] = await Promise.all([listSuppliers(), listLotSupplierLearnings(), listAgentRules()])
       const lots = runLotAgent(result.lots, suppliers, submission.info, learnings, rules, result.zones)
       onUpdate({
         ...submission,
-        name: submission.info.projectName || file.name.replace(/\.pdf$/i, ''),
+        name: submission.info.projectName || file.name.replace(/\.(pdf|xlsx)$/i, ''),
         pdfFileName: file.name,
-        pdfData: buffer,
+        pdfData: excel ? excel.pdfData : buffer,
         zones: result.zones,
         lots,
       })
