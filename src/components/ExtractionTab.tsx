@@ -4,9 +4,12 @@ import { uid } from '../types'
 import { BUYER_OPTIONS, ENTITY_OPTIONS, KNOWN_CALCULATORS } from '../types'
 import { analyzeSubmissionPdf, pdfHasExtractableText } from '../pdf/analyze'
 import { analyzeSubmissionPdfOcr } from '../pdf/analyzeOcr'
+import { analyzeSubmissionExcel } from '../excel/analyzeExcel'
 import { deletePlanFile, listAgentRules, listLotSupplierLearnings, listSuppliers, planFileUrl, uploadPlanFile } from '../storage'
 import { runLotAgent } from '../agent/runLotAgent'
 import { buildLotEmail } from '../email/draftEmail'
+
+const isExcelFile = (f: File) => /\.xlsx$/i.test(f.name) || f.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 const CALCULATOR_CUSTOM = '__custom__'
 
@@ -123,6 +126,18 @@ export default function ExtractionTab({
     setOcrProgress(null)
     try {
       const buffer = await file.arrayBuffer()
+      if (isExcelFile(file)) {
+        const result = await analyzeSubmissionExcel(buffer)
+        onUpdate({
+          ...submission,
+          name: submission.info.projectName || file.name.replace(/\.xlsx$/i, ''),
+          pdfFileName: file.name,
+          pdfData: result.pdfData,
+          zones: result.zones,
+          lots: result.lots,
+        })
+        return
+      }
       const hasText = await pdfHasExtractableText(buffer)
       const result = hasText
         ? await analyzeSubmissionPdf(buffer)
@@ -141,7 +156,7 @@ export default function ExtractionTab({
     } catch (err) {
       console.error(err)
       setError(
-        "Impossible d'analyser ce PDF. Vérifiez qu'il s'agit bien d'un PDF de soumission avec des surlignages (voir l'onglet Annexe).",
+        "Impossible d'analyser ce fichier. Vérifiez qu'il s'agit bien d'une soumission (PDF surligné ou Excel avec cellules colorées, voir l'onglet Annexe).",
       )
     } finally {
       setAnalyzing(false)
@@ -341,9 +356,9 @@ export default function ExtractionTab({
       </div>
 
       <div className="card">
-        <h3 className="font-semibold text-slate-800 mb-1">Importer votre soumission (PDF)</h3>
+        <h3 className="font-semibold text-slate-800 mb-1">Importer votre soumission (PDF ou Excel)</h3>
         <p className="text-sm text-slate-500 mb-4">
-          Le fichier reste local à votre navigateur. L'outil détecte les zones surlignées (jaune = fourniture
+          Le fichier reste local à votre navigateur. L'outil détecte les zones surlignées d'un PDF ou les lignes colorées d'un Excel (jaune = fourniture
           uniquement, toute autre couleur = fourniture et pose) et regroupe automatiquement les articles d'un même
           sous-chapitre en un seul lot.
         </p>
@@ -352,14 +367,14 @@ export default function ExtractionTab({
           onDragOver={(e) => e.preventDefault()}
           onDrop={onDrop}
         >
-          <p className="text-slate-600 mb-3">📄 Glissez-déposez votre PDF ici, ou</p>
+          <p className="text-slate-600 mb-3">📄 Glissez-déposez votre PDF ou Excel ici, ou</p>
           <button className="btn-secondary" onClick={() => fileInputRef.current?.click()}>
             Choisir un fichier
           </button>
           <input
             ref={fileInputRef}
             type="file"
-            accept="application/pdf"
+            accept="application/pdf,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0]
