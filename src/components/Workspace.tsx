@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Submission } from '../types'
 import { saveSubmission } from '../storage'
+import { repairSubmission } from '../repair'
 import ExtractionTab from './ExtractionTab'
 import LotsTab from './LotsTab'
 import ValidationTab from './ValidationTab'
@@ -58,6 +59,19 @@ export default function Workspace({
         })
     }, 300)
   }
+
+  // Remise en état une seule fois à l'ouverture (lots sans e-mail, PDF Excel d'une ancienne version…)
+  const repairedFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (repairedFor.current === submission.id) return
+    repairedFor.current = submission.id
+    repairSubmission(submission)
+      .then((fixed) => {
+        if (fixed) update(fixed)
+      })
+      .catch((err) => console.error('Réparation impossible', err))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [submission.id])
 
   useEffect(() => {
     return () => {
