@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import type { Submission, SubmissionInfo } from '../types'
 import { ENTITY_OPTIONS, KNOWN_CALCULATORS } from '../types'
 import { analyzeSubmissionPdf, pdfHasExtractableText } from '../pdf/analyze'
+import { analyzeNumberedPdf, isNumberedSubmission } from '../pdf/analyzeNumbered'
 import { analyzeSubmissionPdfOcr } from '../pdf/analyzeOcr'
 
 const CALCULATOR_CUSTOM = '__custom__'
@@ -57,7 +58,9 @@ export default function ExtractionTab({
       const buffer = await file.arrayBuffer()
       const hasText = await pdfHasExtractableText(buffer)
       const result = hasText
-        ? await analyzeSubmissionPdf(buffer)
+        ? (await isNumberedSubmission(buffer))
+          ? await analyzeNumberedPdf(buffer)
+          : await analyzeSubmissionPdf(buffer)
         : await analyzeSubmissionPdfOcr(buffer, (page, total) => setOcrProgress({ page, total }))
       onUpdate({
         ...submission,

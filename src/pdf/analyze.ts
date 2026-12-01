@@ -31,7 +31,7 @@ import { suggestCategories } from '../data/categorize'
  * a different highlight color, since that changes fourniture vs fourniture+pose) becomes another.
  */
 
-interface TextLine {
+export interface TextLine {
   y: number
   xStart: number
   text: string
@@ -45,7 +45,7 @@ const CAN_CHAPTER_RE = /CAN Construction\s*:\s*(\d+)/
 const CAN_CHAPTER_TITLE_RE = /CAN Construction\s*:\s*\d+\s+(.+?)\s+[A-Z]\/\d+\(/
 const BANNER_RE = /^(Projet|Contrat|Objets|Page|Soumission)\s*:/
 
-function groupLines(items: Array<{ str: string; transform: number[] }>): TextLine[] {
+export function groupLines(items: Array<{ str: string; transform: number[] }>): TextLine[] {
   const list = items
     .filter((it) => it.str.trim().length > 0)
     .map((it) => ({ str: it.str, x: it.transform[4], y: it.transform[5] }))
