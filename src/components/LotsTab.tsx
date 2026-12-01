@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { DetectedZone, Lot, PrestationType, Submission, SupplierRecord } from '../types'
 import { uid } from '../types'
-import { learnManualSupplier, listSuppliers, saveSupplier } from '../storage'
+import { learnManualSupplier, listAgentRules, listLotSupplierLearnings, listSuppliers, saveSupplier } from '../storage'
+import { runLotAgent } from '../agent/runLotAgent'
+import { layoutExcelLots } from '../excel/analyzeExcel'
 import { extractLotPdf } from '../pdf/extractPages'
 import { ALL_CATEGORIES } from '../data/suppliers'
 import { detectLotHeterogeneity, topCategoryFor } from '../data/categorize'
@@ -80,12 +82,34 @@ export default function LotsTab({
     setSelectedId(merged.id)
   }
 
-  function splitLot(oldId: string, newLots: Lot[], remainder: Lot | null) {
-    const replacement = remainder ? [remainder, ...newLots] : newLots
-    onUpdate({
-      ...submission,
-      lots: submission.lots.flatMap((l) => (l.id === oldId ? replacement : [l])),
-    })
+  async function splitLot(oldId: string, newLots: Lot[], remainder: Lot | null) {
+    // Les lots issus de la scission passent par le même traitement qu'à l'import : fournisseurs proposés
+    // et e-mail préparé (sans quoi « Prévisualiser » / « Envoyer ce lot » restaient grisés).
+    let prepared = newLots
+    try {
+      const [suppliers, learnings, rules] = await Promise.all([listSuppliers(), listLotSupplierLearnings(), listAgentRules()])
+      prepared = runLotAgent(newLots, suppliers, submission.info, learnings, rules, submission.zones)
+    } catch (err) {
+      console.error(err)
+      prepared = newLots.map((l) => {
+        const { subject, body } = buildLotEmail(l, submission.info)
+        return { ...l, emailSubject: subject, emailBody: body, emailGeneratedAt: new Date().toISOString() }
+      })
+    }
+    const replacement = remainder ? [remainder, ...prepared] : prepared
+    let lots = submission.lots.flatMap((l) => (l.id === oldId ? replacement : [l]))
+    let next: Submission = { ...submission, lots }
+    // Excel : le PDF est régénéré pour que chaque lot issu de la scission ait ses propres pages
+    if (submission.excel) {
+      try {
+        const res = await layoutExcelLots(submission.excel, lots, submission.zones)
+        lots = res.lots
+        next = { ...submission, lots, zones: res.zones, pdfData: res.pdfData }
+      } catch (err) {
+        console.error(err)
+      }
+    }
+    onUpdate(next)
     setSelectedId(replacement[0]?.id ?? null)
   }
 
