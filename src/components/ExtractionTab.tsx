@@ -144,6 +144,7 @@ export default function ExtractionTab({
         name: submission.info.projectName || file.name.replace(/\.(pdf|xlsx)$/i, ''),
         pdfFileName: file.name,
         pdfData: excel ? excel.pdfData : buffer,
+        excel: excel ? excel.excel : undefined,
         zones: result.zones,
         lots,
       })
@@ -167,7 +168,7 @@ export default function ExtractionTab({
 
   function resetAll() {
     if (!confirm('Réinitialiser le PDF, les zones et les lots de cette soumission ? Les informations de chantier sont conservées.')) return
-    onUpdate({ ...submission, pdfFileName: undefined, pdfData: undefined, zones: [], lots: [] })
+    onUpdate({ ...submission, pdfFileName: undefined, pdfData: undefined, excel: undefined, zones: [], lots: [] })
   }
 
   const zonesByColor = {

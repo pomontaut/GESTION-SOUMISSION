@@ -11,6 +11,8 @@ import { sendLotEmailNow } from '../email/sendLotNow'
 import { learnManualSupplier, listSuppliers, saveSupplier } from '../storage'
 import { ALL_CATEGORIES } from '../data/suppliers'
 import PdfPreviewModal from './PdfPreviewModal'
+import type { ExcelLinesEditor } from './ExcelLinesBar'
+import { setLotExcelLines } from '../excel/analyzeExcel'
 import GridView from './GridView'
 import { parseGridFile } from '../import/gridImport'
 import { rebuildLotsFromGrid } from '../agent/lotsFromGrid'
@@ -201,6 +203,21 @@ export default function ValidationTab({
       setImportMsg(`❌ ${e instanceof Error ? e.message : e}`)
     } finally {
       setImportBusy(false)
+    }
+  }
+
+  // Soumission importée d'un Excel : « Ajouter une ligne » (lignes manquantes du fichier) régénère le PDF.
+  function excelEditorFor(lotId: string): ExcelLinesEditor | undefined {
+    const excel = submission.excel
+    if (!excel) return undefined
+    return {
+      excel,
+      zones: submission.zones,
+      lots: submission.lots,
+      onChange: async (positionIds) => {
+        const res = await setLotExcelLines(excel, submission.lots, submission.zones, lotId, positionIds)
+        onUpdate({ ...submission, pdfData: res.pdfData, lots: res.lots, zones: res.zones })
+      },
     }
   }
 
@@ -636,6 +653,7 @@ export default function ValidationTab({
           onClose={() => setPreviewLot(null)}
           onRedactionsChange={(redactions) => updateLot(previewLot.id, { redactions })}
           onPagesChange={(pages) => updateLot(previewLot.id, { pages })}
+          excelEditor={excelEditorFor(previewLot.id)}
         />
       )}
 
@@ -648,6 +666,7 @@ export default function ValidationTab({
               lot={submission.lots.find((l) => l.id === previewEmailLot.id) ?? previewEmailLot}
               onRedactionsChange={(redactions) => updateLot(previewEmailLot.id, { redactions })}
               onPagesChange={(pages) => updateLot(previewEmailLot.id, { pages })}
+              excelEditor={excelEditorFor(previewEmailLot.id)}
               submission={submission}
               initialSubject={subject}
               initialBody={body}
