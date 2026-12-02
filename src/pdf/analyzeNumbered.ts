@@ -14,10 +14,11 @@ import { groupLines, type TextLine } from './analyze'
  *    cyan clair, vert et turquoise = IGNORÉS (blocs de chapitre, démolitions : jamais des lots).
  * 2. Le texte sous chaque zone est rattaché à sa POSITION (dernier n° de position imprimé au-dessus),
  *    au chapitre de 1er niveau (« 3 SOUS SOL ») et au bandeau CFC en vigueur, ainsi qu'à la soumission (n° 301…).
- * 3. Regroupement automatique par FAMILLE d'article (armatures, coffrages, isolation…) : un lot = une
- *    famille × un chapitre × un type de prestation. Les lots d'armature de pages différentes restent des
- *    lots SÉPARÉS (aucune concaténation : chacun garde ses pages et ses positions) mais sont placés les
- *    uns après les autres.
+ * 3. RÈGLE UTILISATEUR (02.12.2026, soumission 26-40 Vernier) : un lot = une FAMILLE d'article (armatures,
+ *    coffrages, isolation…) × un type de prestation × une soumission. Les surlignages de la même famille
+ *    répartis sur plusieurs ÉTAGES / chapitres (3 SOUS SOL, 4 REZ DE CHAUSSEE, 5 1er ETAGE…) forment UN SEUL
+ *    lot (pages et positions réunies) : on consulte les fournisseurs une fois pour toute la famille, pas une
+ *    fois par étage. Fourniture seule (jaune) et fourniture + pose restent des lots distincts.
  */
 
 const POS_RE = /^(\d+(?:\.\d+)+)\s/
@@ -196,12 +197,12 @@ export async function analyzeNumberedPdf(data: ArrayBuffer): Promise<{ zones: De
     color: h.kind,
   }))
 
-  // lots : famille × (soumission, chapitre) × prestation — jamais fusionnés entre chapitres/pages différents
+  // lots : famille × prestation × soumission — les étages / chapitres différents sont REGROUPÉS dans un même lot
   interface G { kind: 'jaune' | 'autre'; family: string; h: Hit; pages: Set<number>; zoneIds: string[]; sample: string; firstOrder: number }
   const groups = new Map<string, G>()
   hits.forEach((h, i) => {
     const family = familyOf(h.text)
-    const key = `${h.kind}|${family}|${h.soum}|${h.chapterCode}|${h.cfc}`
+    const key = `${h.kind}|${family}|${h.soum}` // pas de chapitre/étage ni de CFC dans la clé : voir règle ci-dessus
     const g = groups.get(key)
     if (g) {
       g.pages.add(h.page)
@@ -218,8 +219,7 @@ export async function analyzeNumberedPdf(data: ArrayBuffer): Promise<{ zones: De
   const lots: Lot[] = Array.from(groups.values())
     .sort((a, b) => familyOrder.indexOf(a.family) - familyOrder.indexOf(b.family) || Math.min(...a.pages) - Math.min(...b.pages))
     .map((g): Lot => {
-      const where = [g.h.soum ? `Soum. ${g.h.soum}` : '', g.h.chapterCode ? `${g.h.chapterCode} ${g.h.chapterTitle}` : ''].filter(Boolean).join(' · ')
-      const title = `${g.family} — ${where || 'hors chapitre'}`
+      const title = g.h.soum ? `${g.family} — Soum. ${g.h.soum}` : g.family
       return {
         id: uid(),
         title,
