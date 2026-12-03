@@ -84,7 +84,8 @@ async function check(res: Response): Promise<Response> {
 function submissionContext(s: Submission): string {
   const lines = s.lots.slice(0, 80).map((l) => {
     const names = l.suppliers.map((x) => x.name).join(', ') || 'aucun fournisseur'
-    return `- ${l.cfcCode} ${l.chapterCode} « ${l.title} » (${l.prestationType}) → ${names}`
+    const chap = [l.chapterTitle, l.subChapterTitle].filter(Boolean).join(' › ')
+    return `- ${l.cfcCode} ${l.chapterCode} « ${l.title} »${chap ? ` [chapitre : ${chap}]` : ''} (${l.prestationType}) → ${names}`
   })
   return `Soumission « ${s.info.projectName || s.name} »\n${lines.join('\n')}`
 }
@@ -167,7 +168,14 @@ export default function ChatTab({ submission, onUpdate }: { submission: Submissi
       await load()
       if (data.rulesChanged) await applyRules()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur inconnue')
+      const msg = err instanceof Error ? err.message : 'Erreur inconnue'
+      setError(
+        msg === 'Failed to fetch' || msg === 'Load failed'
+          ? "Connexion interrompue avant la réponse de l'agent (analyse trop longue ou serveur redémarré). Votre message a peut-être été reçu : rechargez la conversation, puis renvoyez-le si besoin."
+          : msg,
+      )
+      setInput((cur) => cur || text)
+      load().catch(() => {})
     } finally {
       setSending(false)
     }
