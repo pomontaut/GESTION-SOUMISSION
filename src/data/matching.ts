@@ -129,3 +129,14 @@ export function matchSuppliersByProductKeywords(
       }),
   )
 }
+
+const plain = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+
+/** Recherche manuelle d'un fournisseur : tous les mots saisis (sans accents ni casse) doivent figurer
+ *  dans le nom, la catégorie (famille), la nature ou les mots clefs du fournisseur. */
+export function supplierMatchesQuery(s: SupplierRecord, query: string): boolean {
+  const words = plain(query).split(/\s+/).filter(Boolean)
+  if (words.length === 0) return false
+  const hay = plain([s.name, s.category, s.nature ?? '', ...(s.keywords ?? [])].join(' | '))
+  return words.every((w) => hay.includes(w))
+}

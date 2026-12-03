@@ -5,7 +5,7 @@ import { uid } from '../types'
 import { runLotAgent } from '../agent/runLotAgent'
 import { suggestLotCategories } from '../data/categorize'
 import { detectLotHeterogeneity } from '../data/categorize'
-import { companyKey, dedupeLotSuppliers } from '../data/matching'
+import { companyKey, dedupeLotSuppliers, supplierMatchesQuery } from '../data/matching'
 import { buildLotEmail } from '../email/draftEmail'
 import { sendLotEmailNow } from '../email/sendLotNow'
 import { learnManualSupplier, listSuppliers, saveSupplier } from '../storage'
@@ -885,8 +885,8 @@ function SupplierSearchAdd({
     const q = query.trim().toLowerCase()
     if (q.length < 2) return []
     return suppliers
-      .filter((s) => s.name.toLowerCase().includes(q) && !lot.suppliers.some((x) => x.supplierId === s.id || companyKey(x.name) === companyKey(s.name)))
-      .slice(0, 8)
+      .filter((s) => supplierMatchesQuery(s, q) && !lot.suppliers.some((x) => x.supplierId === s.id || companyKey(x.name) === companyKey(s.name)))
+      .slice(0, 15)
   }, [query, suppliers, lot.suppliers])
 
   function openForm() {
@@ -919,7 +919,7 @@ function SupplierSearchAdd({
     <div className="mt-1">
       <input
         className="input"
-        placeholder="Rechercher un fournisseur à ajouter (par nom)..."
+        placeholder="Rechercher un fournisseur à ajouter (nom, famille, produit)..."
         value={query}
         onChange={(e) => onQueryChange(e.target.value)}
       />
