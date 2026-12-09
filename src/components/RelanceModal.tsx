@@ -73,6 +73,8 @@ export default function RelanceModal({
   const initial = loadTemplate() ?? defaultRelanceTemplate(info, projet)
   const [subject, setSubject] = useState(initial.subject)
   const [body, setBody] = useState(initial.body)
+  // Copie (Cc) : le calculateur de la soumission par défaut, modifiable pour cet envoi (vide = pas de copie)
+  const [ccText, setCcText] = useState(info.calculatorEmail ?? '')
   const [excluded, setExcluded] = useState<Set<string>>(new Set())
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -90,6 +92,9 @@ export default function RelanceModal({
     }
   }
 
+  const ccList = splitEmails(ccText)
+  const ccInvalid = ccList.some((a) => !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(a))
+
   async function handleSend() {
     setError(null)
     setSending(true)
@@ -97,7 +102,7 @@ export default function RelanceModal({
     try {
       const messages = active.map((t) => {
         const text = fill(body, t, projet)
-        return { id: keyOf(t), to: splitEmails(t.entry.email), subject: fill(subject, t, projet), text, html: buildEmailHtml(text) }
+        return { id: keyOf(t), to: splitEmails(t.entry.email), cc: ccList, subject: fill(subject, t, projet), text, html: buildEmailHtml(text) }
       })
       const { results: res } = await sendRelances(messages)
       const map: Record<string, { ok: boolean; error?: string }> = {}
@@ -126,7 +131,7 @@ export default function RelanceModal({
         </div>
 
         <p className="text-xs text-slate-500 mb-3">
-          Un e-mail individuel part à chaque fournisseur, en copie cachée (Cci) : « À » = soumissions@induni.ch, qui reçoit ainsi une copie de chaque relance.
+          Un e-mail individuel part à chaque fournisseur, en copie cachée (Cci) : « À » = soumissions@induni.ch, qui reçoit ainsi une copie de chaque relance ; le calculateur est en copie (Cc, ci-dessous).
         </p>
 
         <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 mb-4 max-h-48 overflow-y-auto">
@@ -164,6 +169,21 @@ export default function RelanceModal({
           })}
         </div>
 
+        <label className="label">Copie (Cc) — calculateur</label>
+        <input
+          className="input mb-1"
+          value={ccText}
+          disabled={done}
+          placeholder="adresse du calculateur (plusieurs : séparées par une virgule)"
+          onChange={(e) => setCcText(e.target.value)}
+        />
+        <p className={`text-xs mb-2 ${ccInvalid ? 'text-red-600' : 'text-slate-400'}`}>
+          {ccInvalid
+            ? 'Adresse de copie invalide.'
+            : ccList.length
+              ? 'Chaque relance part avec cette adresse en copie (visible). Modifiable pour cet envoi ; vide = pas de copie.'
+              : "Aucune copie : renseignez l'adresse du calculateur pour qu'il reçoive chaque relance."}
+        </p>
         <label className="label">Objet</label>
         <input className="input mb-2" value={subject} disabled={done} onChange={(e) => setSubject(e.target.value)} />
         <label className="label">E-mail type</label>
@@ -192,7 +212,7 @@ export default function RelanceModal({
 
         <div className="flex gap-2 mt-4">
           {!done && (
-            <button className="btn-primary" disabled={sending || active.length === 0 || !subject.trim() || !body.trim()} onClick={handleSend}>
+            <button className="btn-primary" disabled={sending || active.length === 0 || !subject.trim() || !body.trim() || ccInvalid} onClick={handleSend}>
               {sending ? '⏳ Envoi…' : `✉️ Envoyer ${active.length} relance(s)`}
             </button>
           )}

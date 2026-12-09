@@ -41,4 +41,4 @@ export function buildSupplierSeed(): SupplierRecord[] {
 }
 
 /** Bump whenever suppliersSeed.json / categories.json are regenerated from the reference Excel. */
-export const SUPPLIER_SEED_VERSION = '2026-11-19'
+export const SUPPLIER_SEED_VERSION = '2026-12-09'

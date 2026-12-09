@@ -218,6 +218,8 @@ export async function sendLotEmail(params: {
 export interface RelanceMessage {
   id: string
   to: string[]
+  /** Copie visible (ex. le calculateur). */
+  cc?: string[]
   subject: string
   text: string
   html?: string

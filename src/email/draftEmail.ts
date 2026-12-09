@@ -19,20 +19,11 @@ export function buildLotEmail(lot: Lot, info: SubmissionInfo): { subject: string
   }
 }
 
-/** Un seul e-mail pour plusieurs lots d'un même fournisseur (onglet « Envoi par fournisseur »). */
+/** Un seul e-mail pour plusieurs lots d'un même fournisseur (onglet « Envoi par fournisseur ») :
+ *  même texte qu'un lot seul - les lots concernés ne sont JAMAIS énumérés dans le corps (ils figurent
+ *  dans le PDF joint, qui regroupe tous les lots). */
 export function buildSupplierEmail(lots: Lot[], info: SubmissionInfo): { subject: string; body: string } {
-  if (lots.length === 1) return buildLotEmail(lots[0], info)
-  const subject = requestSubject(info)
-  const list = lots.map(
-    (l) => `- ${l.cfcCode ? 'CFC ' + l.cfcCode + ' — ' : ''}${l.title}`,
-  )
-  return {
-    subject,
-    body: composeBody(
-      info,
-      ['Merci de bien vouloir nous transmettre votre offre pour les lots suivants, décrits selon soumission ci-annexée (un seul PDF regroupant tous les lots) :', '', ...list].join('\n'),
-    ),
-  }
+  return buildLotEmail(lots[0], info)
 }
 
 function composeBody(info: SubmissionInfo, requestText: string): string {
