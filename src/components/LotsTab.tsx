@@ -7,7 +7,7 @@ import { layoutExcelLots } from '../excel/analyzeExcel'
 import { extractLotPdf } from '../pdf/extractPages'
 import { ALL_CATEGORIES } from '../data/suppliers'
 import { detectLotHeterogeneity, topCategoryFor } from '../data/categorize'
-import { INACTIVE_STATUSES, companyKey, dedupeLotSuppliers, matchSuppliersForCategories } from '../data/matching'
+import { INACTIVE_STATUSES, companyKey, dedupeLotSuppliers, matchSuppliersForCategories, supplierMatchesQuery } from '../data/matching'
 import { buildLotEmail } from '../email/draftEmail'
 import { sendLotEmailNow } from '../email/sendLotNow'
 import PdfPreviewModal from './PdfPreviewModal'
@@ -374,8 +374,8 @@ function LotDetail({
     const q = manualSearch.trim().toLowerCase()
     if (q.length < 2) return []
     return suppliers
-      .filter((s) => s.name.toLowerCase().includes(q) && !lot.suppliers.some((x) => x.supplierId === s.id))
-      .slice(0, 8)
+      .filter((s) => supplierMatchesQuery(s, q) && !lot.suppliers.some((x) => x.supplierId === s.id))
+      .slice(0, 15)
   }, [manualSearch, suppliers, lot.suppliers])
 
   const lotZones = useMemo(
@@ -692,7 +692,7 @@ function LotDetail({
           <label className="label">Rechercher un fournisseur existant dans la base</label>
           <input
             className="input"
-            placeholder="Nom du fournisseur..."
+            placeholder="Nom, famille ou produit (ex. escaliers)..."
             value={manualSearch}
             onChange={(e) => setManualSearch(e.target.value)}
           />

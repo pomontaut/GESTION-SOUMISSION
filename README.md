@@ -54,3 +54,11 @@ Sans `RESEND_API_KEY`, le bouton « Envoyer l'e-mail maintenant » échoue avec 
 ## Méthode de détection des lots
 
 Voir l'onglet « Annexe — Méthode de détection » dans l'application.
+
+### Soumissions à positions numérotées (export Messerli)
+
+Si le PDF n'a pas les bandeaux « CAN Construction : <code> » mais des colonnes « Pos. Description Un. Quantité Prix »
+(`src/pdf/analyzeNumbered.ts`) : surlignages lus dans les annotations PDF (jaune = fourniture ; orange/rose/autre = fourniture et pose ;
+**cyan clair, vert et turquoise ignorés**), rattachés à leur position, chapitre (« 3 SOUS SOL »), CFC et n° de soumission, puis regroupés
+par famille (armatures, coffrages, isolation…). Un lot = famille × chapitre × prestation : les lots d'une même famille restent séparés
+(pas de concaténation) mais sont placés les uns après les autres.

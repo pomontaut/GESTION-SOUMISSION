@@ -164,7 +164,7 @@ import { suggestLotCategories } from '../data/categorize'
  *    is expected and requires no special-casing beyond what "R"'s orphan children already get.
  */
 
-interface TextLine {
+export interface TextLine {
   y: number
   xStart: number
   text: string
@@ -275,7 +275,7 @@ const CHAPITRE_BANNER_TITLE_RE =
 const COLUMN_HEADER_RE =
   /^(?:Pos\.\s+Cd\.\s+Description\b|Pos\.\s+Libellé\b|Article\s+Description\s+des\s+travaux\b|Pos\.\s+Descriptif\s+des\s+travaux\b)/
 
-function groupLines(items: Array<{ str: string; transform: number[] }>): TextLine[] {
+export function groupLines(items: Array<{ str: string; transform: number[] }>): TextLine[] {
   const list = items
     .filter((it) => it.str.trim().length > 0)
     .map((it) => ({ str: it.str, x: it.transform[4], y: it.transform[5] }))

@@ -3,6 +3,7 @@ import type { PlanFile, Submission, SubmissionInfo } from '../types'
 import { uid } from '../types'
 import { BUYER_OPTIONS, ENTITY_OPTIONS, KNOWN_CALCULATORS } from '../types'
 import { analyzeSubmissionPdf, pdfHasExtractableText } from '../pdf/analyze'
+import { analyzeNumberedPdf, isNumberedSubmission } from '../pdf/analyzeNumbered'
 import { analyzeSubmissionPdfOcr } from '../pdf/analyzeOcr'
 import { analyzeSubmissionExcel } from '../excel/analyzeExcel'
 import { deletePlanFile, listAgentRules, listLotSupplierLearnings, listSuppliers, planFileUrl, uploadPlanFile } from '../storage'
@@ -134,7 +135,9 @@ export default function ExtractionTab({
       else {
         const hasText = await pdfHasExtractableText(buffer)
         result = hasText
-          ? await analyzeSubmissionPdf(buffer)
+          ? (await isNumberedSubmission(buffer))
+            ? await analyzeNumberedPdf(buffer)
+            : await analyzeSubmissionPdf(buffer)
           : await analyzeSubmissionPdfOcr(buffer, (page, total) => setOcrProgress({ page, total }))
       }
       const [suppliers, learnings, rules] = await Promise.all([listSuppliers(), listLotSupplierLearnings(), listAgentRules()])
