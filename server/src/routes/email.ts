@@ -89,7 +89,7 @@ router.post('/relances', async (req, res) => {
   const from = process.env.RESEND_FROM || 'soumissions@induni.ch'
   const emailRe = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/
   const results: Array<{ id: string; ok: boolean; error?: string }> = []
-  for (const m of messages as Array<{ id?: string; to?: string[]; subject?: string; text?: string; html?: string }>) {
+  for (const m of messages as Array<{ id?: string; to?: string[]; cc?: string[]; subject?: string; text?: string; html?: string }>) {
     const id = String(m?.id ?? '')
     const to = Array.isArray(m?.to) ? m.to.map((a) => String(a).trim()).filter(Boolean) : []
     if (to.length === 0 || to.some((a) => !emailRe.test(a))) {
@@ -100,9 +100,16 @@ router.post('/relances', async (req, res) => {
       results.push({ id, ok: false, error: 'Objet ou corps manquant' })
       continue
     }
+    // Copie (Cc) visible, ex. le calculateur : adresses de l'équipe Induni, jamais le fournisseur (Cci)
+    const cc = Array.isArray(m?.cc) ? m.cc.map((a) => String(a).trim()).filter(Boolean) : []
+    if (cc.some((a) => !emailRe.test(a))) {
+      results.push({ id, ok: false, error: 'Adresse de copie (Cc) invalide' })
+      continue
+    }
     try {
       await sendResendEmail({
         to: [from],
+        cc,
         bcc: to,
         subject: m.subject,
         text: m.text,

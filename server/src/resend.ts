@@ -1,5 +1,6 @@
 export async function sendResendEmail(params: {
   to: string[]
+  cc?: string[]
   bcc: string[]
   subject: string
   text: string
@@ -18,6 +19,7 @@ export async function sendResendEmail(params: {
   const payload: Record<string, unknown> = {
     from,
     to: params.to,
+    ...(params.cc && params.cc.length ? { cc: params.cc } : {}),
     bcc: params.bcc,
     subject: params.subject,
     text: params.text,
