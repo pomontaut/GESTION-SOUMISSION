@@ -15,7 +15,23 @@ export interface AgentRule {
   categorie?: string
   motsCles: string[]
   prestation?: 'fourniture' | 'fourniture_pose'
+  /** Mots du libellé du lot pour lesquels la règle NE s'applique PAS (ex. « bloc » : lot de blocs de coffrage béton). */
+  sauf?: string[]
 }
+
+/**
+ * Règles intégrées (15.12.2026), toujours appliquées en plus des règles du chat : un lot de COFFRAGE
+ * (dalles, sommiers, bords de dalle, fourniture et pose) ne se consulte pas auprès des fabricants de
+ * béton / préfabriqués béton (SILIDUR, CREABETON) : ce sont des fournisseurs de blocs/tuyaux/bordures,
+ * pas des coffreurs. Les lots de « blocs de coffrage » béton les gardent (sauf: bloc).
+ */
+export const DEFAULT_RULES: AgentRule[] = ['Silidur', 'Creabeton'].map((fournisseur) => ({
+  id: `defaut-exclure-${fournisseur.toLowerCase()}-coffrage`,
+  action: 'exclure_fournisseur' as const,
+  fournisseur,
+  motsCles: ['coffrage', 'sommier'],
+  sauf: ['bloc'],
+}))
 
 const norm = (s: string) =>
   s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
@@ -24,14 +40,21 @@ const norm = (s: string) =>
  *  le libellé du lot / chapitre / sous-chapitre (sans mots-clés = tous les lots). */
 export function ruleApplies(rule: AgentRule, lot: Lot): boolean {
   if (rule.prestation && rule.prestation !== lot.prestationType) return false
-  if (!rule.motsCles?.length) return true
   const text = norm([lot.title, lot.chapterTitle, lot.subChapterTitle].join(' '))
+  if (rule.sauf?.some((k) => k && text.includes(norm(k)))) return false
+  if (!rule.motsCles?.length) return true
   return rule.motsCles.some((k) => k && text.includes(norm(k)))
 }
 
 function findSupplier(suppliers: SupplierRecord[], name: string): SupplierRecord | undefined {
   const wanted = norm(name)
   return suppliers.find((s) => norm(s.name) === wanted)
+}
+
+/** Toutes les lignes de la base d'une même société (une ligne par catégorie : « Creabeton »/« CREABETON »). */
+function findCompanyRows(suppliers: SupplierRecord[], name: string): SupplierRecord[] {
+  const wanted = norm(name)
+  return suppliers.filter((s) => norm(s.name) === wanted)
 }
 
 /**
@@ -47,7 +70,7 @@ export function applyRulesToLot(
   rules: AgentRule[],
   zones: DetectedZone[] = [],
 ): { suppliers: SupplierRecord[]; categories: string[] } {
-  const active = rules.filter((r) => ruleApplies(r, lot))
+  const active = [...DEFAULT_RULES, ...rules].filter((r) => ruleApplies(r, lot))
   const result = [...current]
   const categories = [...lot.categories]
   const add = (s: SupplierRecord) => {
@@ -64,11 +87,12 @@ export function applyRulesToLot(
       if (s) add(s)
     }
   }
+  // Exclusion par SOCIÉTÉ : toutes ses lignes (une par catégorie), sinon la ligne proposée par le
+  // matching ou un apprentissage (autre identifiant que la première ligne du nom) passait au travers.
   const excluded = new Set(
     active
       .filter((r) => r.action === 'exclure_fournisseur' && r.fournisseur)
-      .map((r) => findSupplier(suppliers, r.fournisseur!)?.id)
-      .filter((id): id is string => !!id),
+      .flatMap((r) => findCompanyRows(suppliers, r.fournisseur!).map((s) => s.id)),
   )
   return { suppliers: result.filter((s) => !excluded.has(s.id)), categories }
 }

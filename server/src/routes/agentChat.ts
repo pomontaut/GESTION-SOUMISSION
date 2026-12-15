@@ -180,7 +180,11 @@ async function runTool(name: string, input: Record<string, unknown>, categories:
       const suppliers = (await pool.query('SELECT data FROM suppliers')).rows as Array<{ data: { name?: string } }>
       let matches = suppliers.filter((r) => norm(r.data.name ?? '') === wanted)
       if (matches.length === 0) matches = suppliers.filter((r) => wanted && norm(r.data.name ?? '').includes(wanted))
-      const names = [...new Set(matches.map((r) => r.data.name))]
+      // Une société = un nom (casse/espaces ignorés) : « Creabeton » et « CREABETON » (une ligne par
+      // catégorie dans la base) sont la même société, pas deux candidats ambigus.
+      const byKey = new Map<string, string>()
+      for (const r of matches) if (r.data.name && !byKey.has(norm(r.data.name))) byKey.set(norm(r.data.name), r.data.name)
+      const names = [...byKey.values()]
       if (names.length !== 1) {
         return {
           ok: false,
