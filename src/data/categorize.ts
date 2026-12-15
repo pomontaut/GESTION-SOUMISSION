@@ -48,6 +48,10 @@ const WORD_ALIASES: Record<string, string[]> = {
   ISOLANT: ['ISOLATION', 'ISOLATIONS'],
   DESAMIANTAGE: ['AMIANTE'],
   EXTRUDES: ['XPS'],
+  // « Acier d'armature résistant à la corrosion, Inox 4A / ACIGRIP » : le texte dit INOX, pas INOXYDABLE.
+  INOXYDABLE: ['INOX', 'ACIGRIP'],
+  // « Consoles pour dalles en porte-à-faux, type Schoeck-Isokorb » : la catégorie dit ISOLANTES, le texte « isolation ».
+  ISOLANTES: ['ISOLATION', 'ISOKORB'],
 }
 
 // Tolerates a simple singular/plural mismatch between a category's word and the submission
@@ -72,6 +76,11 @@ function haystackHasWord(haystack: string, word: string): boolean {
 // "FORAGES / SCIAGES" is forage OR sciage - rather than words that must all appear together).
 const CATEGORY_TRIGGERS: Record<string, string[]> = {
   'FORAGES SCIAGES': ['FORAGE', 'SCIAGE'],
+  // « Boîtes d'armature de reprise (type ACITOP) » = boîtes d'attente d'armatures (le mot ATTENTES n'est jamais imprimé).
+  // Coupleurs d'armatures (type BARON, Ancotech) : mots clefs de la base, jamais le nom de la catégorie.
+  BARTEC: ['COUPLEUR'],
+  'ARMATURE D ANCRAGE': ['COUPLEUR', 'EMBOUT D ANCRAGE'],
+  'BOITES ATTENTES': ['BOITES D ARMATURE', 'BOITE D ARMATURE', 'BOITES ARMATURE', 'ACITOP'],
 }
 
 /** Suggests likely supplier categories for a lot based on its title/content text. */
@@ -149,6 +158,61 @@ export function suggestCategoriesByKeywords(text: string, max = 3, minHits = 2):
     .sort((a, b) => b[1] - a[1])
     .slice(0, max)
     .map(([c]) => c)
+}
+
+/**
+ * Affinité famille -> catégories (noms normalisés). Pour une famille listée, une catégorie hors
+ * affinité (béton prêt à l'emploi, coupe-feu, étais, isolation, préfabriqués...) n'est jamais retenue
+ * sur un mot isolé d'une position : il faut qu'au moins la moitié des positions du lot la nomment.
+ */
+const FAMILY_AFFINITY: Record<string, RegExp> = {
+  Armatures: /ARMATURE|ACIER|GOUJON|CONSOLE|BOITES|CONNECTEUR|BARTEC|COUPLEUR|ANCRAGE|PANIER|TREILLIS|POINCONN/,
+}
+
+/** Découpe le texte surligné d'une zone en positions (« 3.9 Goujons… 3.9.1 … ») et renvoie leur libellé (sans n° ni quantité). */
+export function positionLabels(text: string): string[] {
+  return text
+    .split(/(?=(?:^|\s)\d+(?:\.\d+)+\s+(?=[A-ZÀ-Ý]))/)
+    .map((seg) => seg.trim().replace(/^\d+(?:\.\d+)+\s+/, ''))
+    .map((seg) => seg.split(/\s(?:m²|m2|m3|ml|kg|u|bloc|gl|pce|to|h|jour)\s+[\d ]/)[0].slice(0, 150))
+    .filter((seg) => seg.length > 3)
+}
+
+/**
+ * Catégories d'un lot construit sur des positions numérotées. Le titre (famille + titre CFC) garde son
+ * rôle d'ancre ; le corps est lu POSITION PAR POSITION (jamais en vrac tronqué : « goujons » ou
+ * « poinçonnement » arrivent après 200 caractères, tandis qu'un « étais » isolé ou une « manchette
+ * antifeu » ne doivent pas faire proposer un autre métier). Une catégorie du corps est retenue si
+ *  - elle figure dans l'affinité de la famille (au moins une position la nomme), ou
+ *  - elle est hors affinité mais nommée par >= 50 % des positions du lot.
+ * Les familles sans affinité déclarée (toutes sauf Armatures à ce jour) gardent le calcul historique.
+ */
+export function suggestNumberedLotCategories(family: string, headerText: string, zoneTexts: string[], max = 10): string[] {
+  const affinity = FAMILY_AFFINITY[family]
+  if (!affinity) {
+    // Famille sans affinité déclarée : comportement historique (titre + échantillon de texte), validé sur
+    // Coffrages / Isolation / Étanchéité / Canalisations / Préfabriqués / Essais de Jardin de Lully.
+    const text = `${family} ${headerText} ${zoneTexts.map((z) => z.slice(0, 200)).join(' ').slice(0, 800)}`
+    const cats = suggestCategories(text)
+    return cats.length ? cats : suggestCategoriesByKeywords(`${text} ${zoneTexts.join(' ')}`)
+  }
+  const base = suggestCategories(`${family} ${headerText}`, max)
+  const labels = zoneTexts.flatMap(positionLabels)
+  const votes = new Map<string, number>()
+  for (const label of labels) {
+    for (const c of suggestCategories(label, 2)) votes.set(c, (votes.get(c) ?? 0) + 1)
+  }
+  const total = Math.max(labels.length, 1)
+  const kept = [...votes]
+    .filter(([c, n]) => {
+      const share = n / total
+      return affinity.test(normalize(c)) || share >= 0.5
+    })
+    .sort((a, b) => b[1] - a[1])
+    .map(([c]) => c)
+  const out = [...new Set([...base, ...kept])].slice(0, max)
+  if (out.length) return out
+  return suggestCategoriesByKeywords(`${family} ${headerText} ${zoneTexts.join(' ')}`)
 }
 
 /** The single most likely category for one zone's text, or null if nothing matched. */
