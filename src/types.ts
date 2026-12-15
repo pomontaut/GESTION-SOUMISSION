@@ -181,6 +181,15 @@ export interface Lot {
   emailGeneratedAt?: string
 }
 
+/** Un PDF de soumission dans le PDF fusionné du projet (ex. BA, MA) : voir src/pdf/mergeDocs.ts. */
+export interface SubmissionDocument {
+  id: string
+  label: string // court, ex. « BA », « MA »
+  fileName: string
+  pageStart: number // 1re page dans le PDF fusionné
+  pageCount: number
+}
+
 export interface Submission {
   id: string
   name: string
@@ -188,7 +197,8 @@ export interface Submission {
   updatedAt: string
   info: SubmissionInfo
   pdfFileName?: string
-  pdfData?: ArrayBuffer
+  pdfData?: ArrayBuffer // PDF fusionné de tous les documents
+  documents?: SubmissionDocument[] // découpage du PDF fusionné (absent = un seul PDF)
   /** Présent seulement pour une soumission importée d'un Excel (permet « Ajouter une ligne »). */
   excel?: ExcelSource
   zones: DetectedZone[]

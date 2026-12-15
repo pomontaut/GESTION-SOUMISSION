@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PlanFile, Submission, SubmissionInfo } from '../types'
 import { uid } from '../types'
 import { BUYER_OPTIONS, ENTITY_OPTIONS, KNOWN_CALCULATORS } from '../types'
@@ -9,6 +9,8 @@ import { analyzeSubmissionExcel } from '../excel/analyzeExcel'
 import { deletePlanFile, listAgentRules, listLotSupplierLearnings, listSuppliers, planFileUrl, uploadPlanFile } from '../storage'
 import { runLotAgent } from '../agent/runLotAgent'
 import { buildLotEmail } from '../email/draftEmail'
+import { appendPdf, labelFromFileName, pageCountOf, removeDocument, shiftPages, submissionDocuments, tagLotTitles, uniqueLabel } from '../pdf/mergeDocs'
+import type { SubmissionDocument } from '../types'
 
 const isExcelFile = (f: File) => /\.xlsx$/i.test(f.name) || f.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
@@ -121,41 +123,103 @@ export default function ExtractionTab({
     }
   }
 
-  async function handleFile(file: File) {
+  const [docs, setDocs] = useState<SubmissionDocument[]>([])
+  useEffect(() => {
+    let cancelled = false
+    submissionDocuments(submission)
+      .then((d) => !cancelled && setDocs(d))
+      .catch(() => !cancelled && setDocs([]))
+    return () => {
+      cancelled = true
+    }
+  }, [submission.pdfData, submission.documents, submission.excel])
+
+  async function analyzePdf(buffer: ArrayBuffer) {
+    const hasText = await pdfHasExtractableText(buffer)
+    return hasText
+      ? (await isNumberedSubmission(buffer))
+        ? await analyzeNumberedPdf(buffer)
+        : await analyzeSubmissionPdf(buffer)
+      : await analyzeSubmissionPdfOcr(buffer, (page, total) => setOcrProgress({ page, total }))
+  }
+
+  async function handleFiles(files: File[]) {
+    if (!files.length) return
     setError(null)
     setAnalyzing(true)
     setOcrProgress(null)
     try {
-      const buffer = await file.arrayBuffer()
-      // Excel : un PDF de soumission est généré (une section par lot) et sert de « PDF d'origine » ;
-      // ensuite le traitement est identique à celui d'un PDF (fournisseurs proposés + e-mails préparés).
-      const excel = isExcelFile(file) ? await analyzeSubmissionExcel(buffer) : null
-      let result: { zones: typeof submission.zones; lots: typeof submission.lots }
-      if (excel) result = excel
-      else {
-        const hasText = await pdfHasExtractableText(buffer)
-        result = hasText
-          ? (await isNumberedSubmission(buffer))
-            ? await analyzeNumberedPdf(buffer)
-            : await analyzeSubmissionPdf(buffer)
-          : await analyzeSubmissionPdfOcr(buffer, (page, total) => setOcrProgress({ page, total }))
+      const excelFile = files.find(isExcelFile)
+      if (excelFile) {
+        if (files.length > 1 || submission.pdfData) {
+          if (files.length > 1) throw new Error("Importez un fichier Excel seul (pas avec d'autres fichiers).")
+          if (!confirm("L'import Excel remplace les PDF déjà importés de cette soumission. Continuer ?")) return
+        }
+        await importExcel(excelFile)
+        return
       }
-      const [suppliers, learnings, rules] = await Promise.all([listSuppliers(), listLotSupplierLearnings(), listAgentRules()])
-      const lots = runLotAgent(result.lots, suppliers, submission.info, learnings, rules, result.zones)
-      onUpdate({
-        ...submission,
-        name: submission.info.projectName || file.name.replace(/\.(pdf|xlsx)$/i, ''),
-        pdfFileName: file.name,
-        pdfData: excel ? excel.pdfData : buffer,
-        excel: excel ? excel.excel : undefined,
-        zones: result.zones,
-        lots,
-      })
-      onImported?.()
+      if (submission.excel) {
+        throw new Error("Cette soumission vient d'un Excel : réinitialisez-la avant d'importer des PDF.")
+      }
+      const pdfs = files.filter((f) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf')
+      if (!pdfs.length) throw new Error('Aucun PDF dans la sélection.')
+
+      let cur: Submission = { ...submission }
+      const failed: string[] = []
+      for (const file of pdfs) {
+        try {
+          const buffer = await file.arrayBuffer()
+          // Même nom de fichier = remplacement de ce document (retiré puis réimporté)
+          const curDocs = await submissionDocuments(cur)
+          const same = curDocs.find((d) => d.fileName === file.name)
+          if (same) cur = { ...cur, ...(await removeDocument(cur, same.id)) }
+          const baseDocs = await submissionDocuments(cur)
+          const offset = baseDocs.reduce((n, d) => Math.max(n, d.pageStart + d.pageCount - 1), 0)
+
+          const result = await analyzePdf(buffer)
+          const shifted = shiftPages(result.zones, result.lots, offset)
+          const [suppliers, learnings, rules] = await Promise.all([listSuppliers(), listLotSupplierLearnings(), listAgentRules()])
+          const newLots = runLotAgent(shifted.lots, suppliers, cur.info, learnings, rules, shifted.zones)
+
+          const merged = await appendPdf(cur.pdfData, buffer)
+          const nextDocs: SubmissionDocument[] = [
+            ...baseDocs,
+            {
+              id: uid(),
+              label: uniqueLabel(labelFromFileName(file.name), baseDocs.map((d) => d.label)),
+              fileName: file.name,
+              pageStart: offset + 1,
+              pageCount: await pageCountOf(buffer),
+            },
+          ]
+          cur = {
+            ...cur,
+            pdfData: merged,
+            pdfFileName: nextDocs.map((d) => d.fileName).join(' + '),
+            documents: nextDocs,
+            zones: [...cur.zones, ...shifted.zones],
+            lots: tagLotTitles([...cur.lots, ...newLots], nextDocs),
+          }
+        } catch (err) {
+          console.error(err)
+          failed.push(file.name)
+        }
+      }
+      if (failed.length) {
+        setError(
+          `Impossible d'analyser : ${failed.join(', ')}. Vérifiez qu'il s'agit bien d'une soumission (PDF surligné, voir l'onglet Annexe).`,
+        )
+      }
+      if (cur.pdfData !== submission.pdfData) {
+        onUpdate({ ...cur, name: submission.info.projectName || submission.name || pdfs[0].name.replace(/\.pdf$/i, '') })
+        onImported?.()
+      }
     } catch (err) {
       console.error(err)
       setError(
-        "Impossible d'analyser ce fichier. Vérifiez qu'il s'agit bien d'une soumission (PDF surligné ou Excel avec cellules colorées, voir l'onglet Annexe).",
+        err instanceof Error && /Excel|PDF dans/.test(err.message)
+          ? err.message
+          : "Impossible d'analyser ce fichier. Vérifiez qu'il s'agit bien d'une soumission (PDF surligné ou Excel avec cellules colorées, voir l'onglet Annexe).",
       )
     } finally {
       setAnalyzing(false)
@@ -163,15 +227,45 @@ export default function ExtractionTab({
     }
   }
 
+  async function importExcel(file: File) {
+    const buffer = await file.arrayBuffer()
+    // Excel : un PDF de soumission est généré (une section par lot) et sert de « PDF d'origine » ;
+    // ensuite le traitement est identique à celui d'un PDF (fournisseurs proposés + e-mails préparés).
+    const excel = await analyzeSubmissionExcel(buffer)
+    const [suppliers, learnings, rules] = await Promise.all([listSuppliers(), listLotSupplierLearnings(), listAgentRules()])
+    const lots = runLotAgent(excel.lots, suppliers, submission.info, learnings, rules, excel.zones)
+    onUpdate({
+      ...submission,
+      name: submission.info.projectName || file.name.replace(/\.(pdf|xlsx)$/i, ''),
+      pdfFileName: file.name,
+      pdfData: excel.pdfData,
+      documents: undefined,
+      excel: excel.excel,
+      zones: excel.zones,
+      lots,
+    })
+    onImported?.()
+  }
+
   function onDrop(e: React.DragEvent) {
     e.preventDefault()
-    const file = e.dataTransfer.files[0]
-    if (file) handleFile(file)
+    handleFiles(Array.from(e.dataTransfer.files))
+  }
+
+  async function handleRemoveDocument(d: SubmissionDocument) {
+    const n = submission.lots.filter((l) => l.pages.some((p) => p >= d.pageStart && p < d.pageStart + d.pageCount)).length
+    if (!confirm(`Retirer « ${d.fileName} » et ses lots (${n}) ? Les autres documents sont conservés.`)) return
+    try {
+      onUpdate({ ...submission, ...(await removeDocument(submission, d.id)) })
+    } catch (err) {
+      console.error(err)
+      setError('Impossible de retirer ce document.')
+    }
   }
 
   function resetAll() {
-    if (!confirm('Réinitialiser le PDF, les zones et les lots de cette soumission ? Les informations de chantier sont conservées.')) return
-    onUpdate({ ...submission, pdfFileName: undefined, pdfData: undefined, excel: undefined, zones: [], lots: [] })
+    if (!confirm('Réinitialiser tous les PDF, les zones et les lots de cette soumission ? Les informations de chantier sont conservées.')) return
+    onUpdate({ ...submission, pdfFileName: undefined, pdfData: undefined, documents: undefined, excel: undefined, zones: [], lots: [] })
   }
 
   const zonesByColor = {
@@ -355,18 +449,19 @@ export default function ExtractionTab({
       </div>
 
       <div className="card">
-        <h3 className="font-semibold text-slate-800 mb-1">Importer votre soumission (PDF ou Excel)</h3>
+        <h3 className="font-semibold text-slate-800 mb-1">Importer vos soumissions (PDF ou Excel)</h3>
         <p className="text-sm text-slate-500 mb-4">
           Le fichier reste local à votre navigateur. L'outil détecte les zones surlignées d'un PDF ou les lignes colorées d'un Excel (jaune = fourniture
           uniquement, toute autre couleur = fourniture et pose) et regroupe automatiquement les articles d'un même
-          sous-chapitre en un seul lot.
+          sous-chapitre en un seul lot. Un même projet peut avoir
+          plusieurs soumissions PDF (ex. BA et MA) : sélectionnez-les ensemble ou ajoutez-les l'une après l'autre, chacune garde ses propres lots.
         </p>
         <div
           className="border-2 border-dashed border-indigo-200 rounded-xl p-10 text-center bg-indigo-50/40"
           onDragOver={(e) => e.preventDefault()}
           onDrop={onDrop}
         >
-          <p className="text-slate-600 mb-3">📄 Glissez-déposez votre PDF ou Excel ici, ou</p>
+          <p className="text-slate-600 mb-3">📄 Glissez-déposez vos PDF (un ou plusieurs) ou un Excel ici, ou</p>
           <button className="btn-secondary" onClick={() => fileInputRef.current?.click()}>
             Choisir un fichier
           </button>
@@ -374,10 +469,12 @@ export default function ExtractionTab({
             ref={fileInputRef}
             type="file"
             accept="application/pdf,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            multiple
             className="hidden"
             onChange={(e) => {
-              const file = e.target.files?.[0]
-              if (file) handleFile(file)
+              const files = Array.from(e.target.files ?? [])
+              e.target.value = ''
+              if (files.length) handleFiles(files)
             }}
           />
           <p className="text-sm text-slate-500 mt-3">
@@ -385,14 +482,32 @@ export default function ExtractionTab({
               ? ocrProgress
                 ? `Analyse OCR en cours (page ${ocrProgress.page}/${ocrProgress.total})… ce PDF n'a pas de texte ni de surlignage natif exploitable, l'outil relit chaque page par reconnaissance optique - cela peut prendre plusieurs minutes.`
                 : 'Analyse en cours…'
-              : submission.pdfFileName
-                ? `Fichier: ${submission.pdfFileName}`
-                : 'Aucun fichier sélectionné'}
+              : docs.length > 1
+                ? `${docs.length} documents importés`
+                : submission.pdfFileName
+                  ? `Fichier: ${submission.pdfFileName}`
+                  : 'Aucun fichier sélectionné'}
           </p>
         </div>
+        {docs.length > 1 && (
+          <ul className="mt-4 space-y-2">
+            {docs.map((d) => (
+              <li key={d.id} className="flex items-center gap-3 text-sm bg-slate-50 rounded-lg px-3 py-2">
+                <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-semibold">{d.label}</span>
+                <span className="flex-1 truncate text-slate-700">{d.fileName}</span>
+                <span className="text-slate-500">
+                  {d.pageCount} p. · {submission.lots.filter((l) => l.pages.some((p) => p >= d.pageStart && p < d.pageStart + d.pageCount)).length} lot(s)
+                </span>
+                <button className="text-red-600 hover:underline" onClick={() => handleRemoveDocument(d)}>
+                  Retirer
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         {error && <p className="text-sm text-red-600 mt-3">{error}</p>}
         <button className="btn-danger mt-4" onClick={resetAll}>
-          ⟲ Réinitialiser le PDF, les zones et les lots
+          ⟲ Réinitialiser les PDF, les zones et les lots
         </button>
       </div>
 
