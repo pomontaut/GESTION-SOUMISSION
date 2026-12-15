@@ -270,7 +270,9 @@ export async function analyzeNumberedPdf(data: ArrayBuffer): Promise<{ zones: De
         categories: (() => {
           const text = `${g.family} ${g.h.cfcTitle} ${g.sample}`
           const cats = suggestCategories(text)
-          return cats.length ? cats : suggestCategoriesByKeywords(text)
+          if (cats.length) return cats
+          const ids = new Set(g.zoneIds)
+          return suggestCategoriesByKeywords(`${text} ${zones.filter((z) => ids.has(z.id)).map((z) => z.text).join(' ')}`)
         })(),
         suppliers: [],
         followUp: [],
