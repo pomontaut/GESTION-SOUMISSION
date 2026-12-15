@@ -1,7 +1,7 @@
 import { pdfjsLib } from './pdfjs'
 import type { DetectedZone, Lot, PrestationType } from '../types'
 import { uid } from '../types'
-import { suggestCategories } from '../data/categorize'
+import { suggestCategories, suggestCategoriesByKeywords } from '../data/categorize'
 import { groupLines, type TextLine } from './analyze'
 
 /**
@@ -267,7 +267,11 @@ export async function analyzeNumberedPdf(data: ArrayBuffer): Promise<{ zones: De
         positionCount: g.zoneIds.length,
         zoneIds: g.zoneIds,
         validated: false,
-        categories: suggestCategories(`${g.family} ${g.h.cfcTitle} ${g.sample}`),
+        categories: (() => {
+          const text = `${g.family} ${g.h.cfcTitle} ${g.sample}`
+          const cats = suggestCategories(text)
+          return cats.length ? cats : suggestCategoriesByKeywords(text)
+        })(),
         suppliers: [],
         followUp: [],
       }

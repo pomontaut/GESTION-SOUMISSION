@@ -1,4 +1,4 @@
-import { ALL_CATEGORIES } from './suppliers'
+import { ALL_CATEGORIES, CATEGORY_PHRASES } from './suppliers'
 
 const STOPWORDS = new Set([
   'DE', 'DU', 'DES', 'LA', 'LE', 'LES', 'ET', 'EN', 'POUR', 'AVEC', 'SUR', 'AU', 'AUX', 'A', 'D',
@@ -127,7 +127,28 @@ export function suggestCategories(text: string, max = 3): string[] {
 export function suggestLotCategories(title: string, bodyText: string, max = 3): string[] {
   const fromTitle = suggestCategories(title, max)
   if (fromTitle.length > 0) return fromTitle
-  return suggestCategories(`${title} ${bodyText}`, max)
+  const fromBody = suggestCategories(`${title} ${bodyText}`, max)
+  if (fromBody.length > 0) return fromBody
+  return suggestCategoriesByKeywords(`${title} ${bodyText}`, max)
+}
+
+/**
+ * Dernier recours quand ni le titre ni le texte ne nomment une catégorie (ex. « Coffrages », mot
+ * volontairement ignoré car présent partout) : expressions de la colonne « Mots clefs de recherche »
+ * de la base (>= 2 mots, propres à une seule catégorie). Une catégorie n'est proposée que si au moins
+ * 2 expressions DISTINCTES figurent dans le texte (une seule est trop fortuite).
+ */
+export function suggestCategoriesByKeywords(text: string, max = 3, minHits = 2): string[] {
+  const hay = ` ${normalize(text).toLowerCase()} `
+  const hits = new Map<string, number>()
+  for (const [phrase, category] of CATEGORY_PHRASES) {
+    if (hay.includes(` ${phrase} `)) hits.set(category, (hits.get(category) ?? 0) + 1)
+  }
+  return [...hits]
+    .filter(([, n]) => n >= minHits)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, max)
+    .map(([c]) => c)
 }
 
 /** The single most likely category for one zone's text, or null if nothing matched. */

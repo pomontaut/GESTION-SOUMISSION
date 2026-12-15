@@ -14,7 +14,7 @@ def norm(s):
     return re.sub(r'[^a-z0-9]+', ' ', s.lower()).strip()
 
 def emails(v):
-    parts = [p.strip() for p in re.split(r'[;,\s]+', str(v or '')) if '@' in p]
+    parts = [p.strip().strip('<>"\'') for p in re.split(r'[;,\s]+', str(v or '')) if '@' in p]
     return ', '.join(dict.fromkeys(parts))
 
 def keywords(v):
