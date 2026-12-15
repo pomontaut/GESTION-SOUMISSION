@@ -23,3 +23,9 @@ Bouton « Générer un TCO » (onglet Suivi) : si des offres PDF/image sont join
 ## Relance en masse des fournisseurs (onglet Suivi)
 
 Cases à cocher par fournisseur (+ « ☑ Cocher ceux sans offre » par lot, case d'en-tête = tout le lot) → barre « Relancer la sélection » → `RelanceModal` : e-mail type modifiable (variables `{fournisseur} {lot} {cfc} {projet} {envoi}`, mémorisable dans le navigateur, aperçu). Envoi via `POST /api/send-email/relances` (`server/src/routes/email.ts`, Resend) : UN e-mail par fournisseur, le fournisseur TOUJOURS en Cci (« À » = `RESEND_FROM`, soumissions@induni.ch, qui reçoit donc une copie de CHAQUE relance) ; réponse ligne par ligne, seuls les envois réussis sont datés (`relanceDate`, une seule mise à jour). Le bouton « Relancer » de la ligne reste un simple `mailto:` (aucun envoi automatique).
+
+## Soumissions « Art. Libellé » / « U Quantité Prix en CHF » (Jardin de Lully BA et MA)
+
+Un PDF à positions décimales sans bandeau CAN est analysé par `src/pdf/analyzeNumbered.ts`, pas par l'analyse CAN : sinon un seul chapitre (ex. « 12 Essais de matériaux ») ressortait et toutes les autres zones
+surlignées étaient perdues (BA, 15 p., production). Famille d'une zone = chapitre › position parente › début du libellé › texte (`zoneFamily`). Détail et résultats de référence BA (18 zones, 9 lots) / MA (32 zones, 7 lots) :
+`.claude/agents/lots-fournisseurs.md`. Les deux soumissions d'un même projet sont deux PDF distincts (BA : CFC 211.5 béton et béton armé, MA : CFC 211.6 maçonnerie), chacun avec ses propres lots.

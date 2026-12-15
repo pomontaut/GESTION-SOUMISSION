@@ -165,3 +165,21 @@ Code : `src/import/gridImport.ts` (lecture), `src/agent/lotsFromGrid.ts` (constr
 7. Pour associer des fournisseurs à un lot : détermine ses catégories (existantes sur le lot, ou proposées via `suggestCategories` sur le texte des zones), applique la règle nature ci-dessus, et présente les correspondances actives séparément des inactives.
 8. Un fournisseur/catégorie manquant dans la base n'est pas une erreur de détection — signale-le à l'utilisateur plutôt que d'inventer une correspondance approximative.
 9. Explique toujours *pourquoi* (quel code de chapitre, quelle couleur de surlignage exacte, quelle catégorie/nature) plutôt que de donner un résultat brut : c'est ce qui permet de repérer une vraie erreur de surlignage dans le PDF source (ça arrive, ce n'est pas un bug de l'algorithme) par rapport à un vrai bug de détection.
+
+## Règle apprise : formats « Art. Libellé » (ETEC SA) et « U Quantité Prix en CHF » — Jardin de Lully BA / MA (déc. 2026)
+
+Symptôme (production) : le PDF « 27-01 Jardin de Lully BA » (15 p.) ne donnait que le lot « 12 Essais de matériaux ». Cause racine : ce PDF n'a ni bandeau
+« CAN Construction : <code> » ni en-tête de colonnes « Pos. Description » ; il n'était donc PAS reconnu comme soumission à positions numérotées
+(`isNumberedSubmissionText`) et retombait dans l'analyse CAN (`analyze.ts`), qui ne trouvait qu'un « chapitre » (« 12 Essais… » : seul code 1-2 chiffres sans point
+reconnu comme en-tête). Règle générale : **un PDF à positions décimales (2.3.1, 3.9.8…) est traité par `analyzeNumbered.ts` quel que soit l'intitulé de colonne** ;
+en-têtes reconnus : « Pos. Description », « Art. Libellé » (BA, ETEC SA : chapitres « 3  Armatures, fourniture et pose » en casse mixte, mode `artMode`, CFC « CFC 211.0 Installations du maçon » sans tiret)
+et « U Quantité Prix en CHF » (MA, série de prix CFC 211.6, chapitre unique « 2 SERIE DE PRIX »).
+Famille d'une zone (`zoneFamily`) : titre du chapitre de 1er niveau s'il nomme une famille (« Armatures », « Coffrages », « Finitions », « Essais de matériaux »),
+puis (zone qui commence par son n°) titre de la position parente, puis DÉBUT du libellé (jamais le texte entier d'abord : « joint… avec armature traversante » n'est pas une armature),
+puis texte entier ; zone de suite de position (texte sans n°) : libellé, texte, puis position parente. Familles ajoutées : Essais de matériaux, Finitions de surface (talochage, cure),
+Joints, Éléments préfabriqués (piliers, plaques de répartition, saut-de-loup), Maçonnerie élargie (agglomérés, enduit), caniveaux/caillebotis dans Canalisations.
+Un « 3.00 m » en début de ligne (suite de libellé) n'est pas un n° de position (`POS_RE` exclut les unités).
+Résultat de référence BA (18 zones surlignées, cyan 5.4 ignoré) : Coffrages (orange, p.5, 2.3.x) ; Armatures (jaune, p.6-7 : 3.1→3.9.7, 3.9.8, 3.10.3) ; Finitions de surface (orange, p.7 : 4.4/4.5, 4.7, 4.9) ;
+Isolation (jaune, p.8 : 5.1, 5.8.x) ; Joints (jaune, p.8 : 5.5 ×2) ; Étanchéité (orange, p.8 : 5.6) ; Canalisations (jaune, p.9 : 7.2.2, 7.2.5) ; Éléments préfabriqués (jaune, p.10 : 8.1, 8.4) ;
+Essais de matériaux (orange, p.12 : 12.1-12.4). MA (même chantier, CFC 211.6 Maçonnerie, p.19-32) : 32 zones en 7 lots (Maçonnerie jaune/orange, Éléments préfabriqués, Canalisations, Étanchéité orange/jaune, Isolation) ; ne pas déduire ce que BA/MA représentent au-delà de leurs en-têtes (BA : CFC 211.5 « Béton et béton armé » ; MA : CFC 211.6 « Maçonnerie »).
+Pour valider une soumission : lister les annotations `Highlight` (pypdf : page, couleur `/C`) et vérifier que chacune sort dans une zone (hors cyan clair), puis relire les lots.

@@ -21,12 +21,17 @@ import { groupLines, type TextLine } from './analyze'
  *    fois par étage. Fourniture seule (jaune) et fourniture + pose restent des lots distincts.
  */
 
-const POS_RE = /^(\d+(?:\.\d+)+)\s/
+// « 3.00 m, y c contre-flèche » (suite d'un libellé) n'est pas une position : pas suivi d'une unité
+const POS_RE = /^(\d+(?:\.\d+)+)\s(?!(?:m|cm|mm|ml|m2|m²|m3|kg|%)\b)/
 const CHAPTER_RE = /^(\d{1,2})\s+([A-ZÀ-Þ][A-ZÀ-Þ0-9 '’\-/().]{2,})$/
 const CFC_HEAD_RE = /^CFC\s+(\d{3}(?:\.\d+)?(?:-\d{3}(?:\.\d+)?)*)\s*-\s*(.+)$/
+// variante « Art. Libellé » (ETEC SA) : « CFC 211.0 Installations du maçon » sans tiret ; les récapitulatifs « CFC 211.5 Total … » sont exclus
+const CFC_HEAD_PLAIN_RE = /^CFC\s+(\d{3}(?:\.\d+)?)\s+(?!Total\b)([A-Za-zÀ-ÿ].+)$/
+// chapitre de 1er niveau en casse mixte (« 3  Armatures, fourniture et pose », « 12 Essais de matériaux ») : seulement pour les documents « Art. Libellé »
+const CHAPTER_MIXED_RE = /^(\d{1,2})\s+(?!TOTAL\b)([A-ZÀ-Þ][^\n]{2,})$/
 const SOUM_RE = /^Soumission\s*n°\s*(\d{3})/
 const BANNER_RE = /^(Projet|Objets|Page|Soumission)\s*:?/
-const COL_HEAD_RE = /^Pos\.\s+Description/
+const COL_HEAD_RE = /^(?:Pos\.\s+Description|Art\.\s+Libell[ée])/
 
 export const IGNORED_HIGHLIGHT_COLORS: Record<string, [number, number, number]> = {
   'cyan clair': [0.75, 1, 1],
@@ -44,23 +49,42 @@ export function classifyHighlightColor(rgb: ArrayLike<number>): 'jaune' | 'autre
 }
 
 const FAMILIES: Array<[string, RegExp]> = [
+  ['Essais de matériaux', /essais?\s+de\s+mat[ée]ri|[ée]prouvette/i],
   ['Armatures', /armature|acier\s*b\s*500|b\s*500\s*[ab]|treillis|distanceur|ligature|barres?\s+d'/i],
   ['Coffrages', /coffrage|étayage|etayage|banche/i],
-  ['Isolation', /isolant|isolation|\bxps\b|\beps\b|laine de|polystyr/i],
+  ['Éléments préfabriqués', /pr[ée]fabriqu|pilier\s+de\s+type|plaques?\s+de\s+r[ée]partition|parcova|saut[\s-]de[\s-]loup/i],
+  ['Isolation', /isolant|isolation|\bxps\b|\beps\b|laine de|polystyr|foamglass|joint\s+thermique/i],
+  ['Joints', /joints?\s+de\s+(dallage|dilatation)|joindal|fuko/i],
   ['Étanchéité', /étanch|etanch|bitume|barrapren|sikadur|combiflex|waterstop|sika/i],
-  ['Maçonnerie', /brique|plot|parpaing|linteau|kubrix|silico/i],
+  ['Maçonnerie', /brique|plot|parpaing|linteau|kubrix|silico|agglom|ma[çc]onnerie|enduit/i],
   ['Béton', /b[ée]ton|\bbpe\b|ciment|mortier|chape/i],
-  ['Canalisations', /tuyau|canalisation|drainage|regard|\bpvc\b|\bpe\b|\bpp\b/i],
+  ['Canalisations', /tuyau|canalisation|drainage|caniveau|caillebotis|\baco\b|regard|\bpvc\b|\bpe\b|\bpp\b/i],
+  ['Finitions de surface', /talochage|finitions?\b|h[ée]licopt|surfaçage|produit de cure/i],
   ['Fixations / Divers', /cheville|ancrage|goujon|\bvis\b|boulon|scell|schöck|schock|isokorb/i],
 ]
 export function familyOf(text: string): string {
   return FAMILIES.find(([, rx]) => rx.test(text))?.[0] ?? 'Autres'
 }
+/**
+ * Famille d'une zone, par ordre de priorité : le TITRE DU CHAPITRE de 1er niveau quand il nomme une famille, puis le titre de la position parente (5.8 pour 5.8.1), puis le début du libellé surligné (jamais le texte entier d'abord : « … avec armature traversante » ne fait pas d'un joint de dallage une armature), puis tout le texte. Détail du premier : (« 3 Armatures,
+ * fourniture et pose » : consoles Schöck, goujons, coupleurs… = Armatures ; « 2 Coffrages » = Coffrages), sinon le texte
+ * surligné (chapitres « 3 SOUS SOL » = étages, sans famille).
+ */
+export function zoneFamily(text: string, chapterTitle: string, parent = '', head = ''): string {
+  // zone qui COMMENCE par son n° de position : le parent passe avant le libellé ; zone de suite de position (texte sans n°) : libellé, texte, parent en dernier
+  const startsWithPos = /^\d+(?:\.\d+)+\s/.test(text)
+  const chain = startsWithPos ? [chapterTitle, parent, head || text.slice(0, 90), text] : [chapterTitle, head || text.slice(0, 90), text, parent]
+  for (const t of chain) {
+    const f = familyOf(t)
+    if (f !== 'Autres') return f
+  }
+  return 'Autres'
+}
 
 export function isNumberedSubmissionText(pagesText: string[]): boolean {
   const joined = pagesText.slice(0, 60)
   const hasCan = joined.some((t) => /CAN Construction\s*:\s*\d+/.test(t))
-  const hasPos = joined.filter((t) => /Pos\.\s+Description/.test(t)).length >= 3
+  const hasPos = joined.filter((t) => /(?:Pos\.\s+Description|Art\.\s+Libell[ée]|\bU\s+Quantité\s+Prix en CHF)/.test(t)).length >= 3
   return !hasCan && hasPos
 }
 
@@ -78,6 +102,7 @@ interface Anchor {
   page: number
   y: number
   pos: string
+  text: string
 }
 interface Quad {
   x0: number
@@ -110,6 +135,9 @@ interface Hit {
   cfc: string
   cfcTitle: string
   positions: string[]
+  /** titre de la position parente (ex. « 5.8 Pose d'isolation Foamglass » pour 5.8.1) et début du libellé surligné */
+  parent: string
+  head: string
 }
 
 export async function analyzeNumberedPdf(data: ArrayBuffer): Promise<{ zones: DetectedZone[]; lots: Lot[]; numPages: number; ignored: number }> {
@@ -123,6 +151,7 @@ export async function analyzeNumberedPdf(data: ArrayBuffer): Promise<{ zones: De
   let chapterTitle = ''
   let cfc = ''
   let cfcTitle = ''
+  let artMode = false
   const anchors: Anchor[] = []
 
   for (let p = 1; p <= doc.numPages; p++) {
@@ -136,25 +165,26 @@ export async function analyzeNumberedPdf(data: ArrayBuffer): Promise<{ zones: De
     lines.forEach((l, i) => {
       const m = l.text.match(SOUM_RE)
       if (m && l.y > 760) soum = m[1]
+      if (COL_HEAD_RE.test(l.text) && /^Art\./.test(l.text)) artMode = true
       if (BANNER_RE.test(l.text) || COL_HEAD_RE.test(l.text)) {
         stateAt.push({ soum, chapterCode, chapterTitle, cfc, cfcTitle })
         return
       }
-      const c = l.text.match(CFC_HEAD_RE)
+      const c = l.text.match(CFC_HEAD_RE) ?? (artMode ? l.text.match(CFC_HEAD_PLAIN_RE) : null)
       if (c) {
         cfc = c[1]
         cfcTitle = c[2].trim()
         const next = lines[i + 1]
         if (next && /^[A-ZÀ-Þ0-9 '’\-/().,]+$/.test(next.text) && !POS_RE.test(next.text) && !CHAPTER_RE.test(next.text)) cfcTitle += ' ' + next.text.trim()
       } else {
-        const ch = l.text.match(CHAPTER_RE)
+        const ch = l.text.match(CHAPTER_RE) ?? (artMode && !POS_RE.test(l.text) ? l.text.match(CHAPTER_MIXED_RE) : null)
         if (ch) {
           chapterCode = ch[1]
           chapterTitle = ch[2].trim()
         }
       }
       const pm = l.text.match(POS_RE)
-      if (pm) pageAnchors.push({ page: p, y: l.y, pos: pm[1] })
+      if (pm) pageAnchors.push({ page: p, y: l.y, pos: pm[1], text: l.text })
       stateAt.push({ soum, chapterCode, chapterTitle, cfc, cfcTitle })
     })
     anchors.push(...pageAnchors)
@@ -178,9 +208,13 @@ export async function analyzeNumberedPdf(data: ArrayBuffer): Promise<{ zones: De
         const above = [...anchors].reverse().find((an) => an.page < p || (an.page === p && an.y >= l.y - 1))
         if (above) positions.add(above.pos)
       }
+      const firstPos = [...positions][0] ?? ''
+      const section = [...anchors].reverse().find((an) => an.pos === firstPos)?.text ?? ''
+      const parentPos = firstPos.split('.').length >= 3 ? firstPos.split('.').slice(0, -1).join('.') : ''
+      const parent = (parentPos ? [...anchors].reverse().find((an) => an.pos === parentPos)?.text ?? '' : '') || (/^\d+(?:\.\d+)+\s/.test(text) ? '' : section)
       hits.push({
         kind, page: p, y: idx[0].l.y, text, soum: st.soum, chapterCode: st.chapterCode, chapterTitle: st.chapterTitle,
-        cfc: st.cfc, cfcTitle: st.cfcTitle, positions: [...positions],
+        cfc: st.cfc, cfcTitle: st.cfcTitle, positions: [...positions], parent, head: text.split(/\s(?:m²|m2|m3|ml|kg|u|bloc|gl|pce|to|h|jour)\s+[\d ]/)[0].slice(0, 90),
       })
     }
   }
@@ -191,7 +225,7 @@ export async function analyzeNumberedPdf(data: ArrayBuffer): Promise<{ zones: De
     chapterCode: h.chapterCode,
     chapterTitle: h.chapterTitle,
     subChapterCode: h.positions.join(', '),
-    subChapterTitle: familyOf(h.text),
+    subChapterTitle: zoneFamily(h.text, h.chapterTitle, h.parent, h.head),
     cfcCode: h.cfc,
     text: h.text,
     color: h.kind,
@@ -201,7 +235,7 @@ export async function analyzeNumberedPdf(data: ArrayBuffer): Promise<{ zones: De
   interface G { kind: 'jaune' | 'autre'; family: string; h: Hit; pages: Set<number>; zoneIds: string[]; sample: string; firstOrder: number }
   const groups = new Map<string, G>()
   hits.forEach((h, i) => {
-    const family = familyOf(h.text)
+    const family = zoneFamily(h.text, h.chapterTitle, h.parent, h.head)
     const key = `${h.kind}|${family}|${h.soum}` // pas de chapitre/étage ni de CFC dans la clé : voir règle ci-dessus
     const g = groups.get(key)
     if (g) {
