@@ -4,6 +4,8 @@ import { ENTITY_OPTIONS, KNOWN_CALCULATORS } from '../types'
 import { analyzeSubmissionPdf, pdfHasExtractableText } from '../pdf/analyze'
 import { analyzeNumberedPdf, isNumberedSubmission } from '../pdf/analyzeNumbered'
 import { analyzeSubmissionPdfOcr } from '../pdf/analyzeOcr'
+import { labelFromFileName, submissionDocs, LEGACY_DOC_ID } from '../documents'
+import { uid } from '../types'
 
 const CALCULATOR_CUSTOM = '__custom__'
 
@@ -50,47 +52,86 @@ export default function ExtractionTab({
     }
   }
 
-  async function handleFile(file: File) {
+  async function handleFiles(files: File[]) {
+    const pdfs = files.filter((f) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf')
+    if (!pdfs.length) return
     setError(null)
     setAnalyzing(true)
     setOcrProgress(null)
-    try {
-      const buffer = await file.arrayBuffer()
-      const hasText = await pdfHasExtractableText(buffer)
-      const result = hasText
-        ? (await isNumberedSubmission(buffer))
-          ? await analyzeNumberedPdf(buffer)
-          : await analyzeSubmissionPdf(buffer)
-        : await analyzeSubmissionPdfOcr(buffer, (page, total) => setOcrProgress({ page, total }))
+    // Part des documents existants (l'ancien PDF unique devient le document 1)
+    let docs = submissionDocs(submission)
+    let zones = submission.zones.map((z) => ({ ...z, docId: z.docId ?? docs[0]?.id }))
+    let lots = submission.lots.map((l) => ({ ...l, docId: l.docId ?? docs[0]?.id }))
+    const failed: string[] = []
+    for (const file of pdfs) {
+      try {
+        const buffer = await file.arrayBuffer()
+        const hasText = await pdfHasExtractableText(buffer)
+        const result = hasText
+          ? (await isNumberedSubmission(buffer))
+            ? await analyzeNumberedPdf(buffer)
+            : await analyzeSubmissionPdf(buffer)
+          : await analyzeSubmissionPdfOcr(buffer, (page, total) => setOcrProgress({ page, total }))
+        // Même nom de fichier = remplacement de ce document
+        const same = docs.find((d) => d.fileName === file.name)
+        const docId = same ? same.id : docs.length === 0 ? LEGACY_DOC_ID : uid()
+        docs = same
+          ? docs.map((d) => (d.id === docId ? { ...d, data: buffer } : d))
+          : [...docs, { id: docId, label: uniqueLabel(labelFromFileName(file.name), docs.map((d) => d.label)), fileName: file.name, data: buffer }]
+        zones = [...zones.filter((z) => z.docId !== docId), ...result.zones.map((z) => ({ ...z, docId }))]
+        lots = [...lots.filter((l) => l.docId !== docId), ...result.lots.map((l) => ({ ...l, docId }))]
+      } catch (err) {
+        console.error(err)
+        failed.push(file.name)
+      }
+    }
+    if (failed.length) {
+      setError(
+        `Impossible d'analyser : ${failed.join(', ')}. Vérifiez qu'il s'agit bien d'un PDF de soumission avec des surlignages (voir l'onglet Annexe).`,
+      )
+    }
+    if (docs.length) {
       onUpdate({
         ...submission,
-        name: submission.info.projectName || file.name.replace(/\.pdf$/i, ''),
-        pdfFileName: file.name,
-        pdfData: buffer,
-        zones: result.zones,
-        lots: result.lots,
+        name: submission.info.projectName || submission.name || docs[0].fileName.replace(/\.pdf$/i, ''),
+        documents: docs,
+        pdfFileName: undefined,
+        pdfData: undefined,
+        zones,
+        lots,
       })
-    } catch (err) {
-      console.error(err)
-      setError(
-        "Impossible d'analyser ce PDF. Vérifiez qu'il s'agit bien d'un PDF de soumission avec des surlignages (voir l'onglet Annexe).",
-      )
-    } finally {
-      setAnalyzing(false)
-      setOcrProgress(null)
     }
+    setAnalyzing(false)
+    setOcrProgress(null)
   }
 
   function onDrop(e: React.DragEvent) {
     e.preventDefault()
-    const file = e.dataTransfer.files[0]
-    if (file) handleFile(file)
+    handleFiles(Array.from(e.dataTransfer.files))
+  }
+
+  function removeDocument(docId: string) {
+    const doc = docs.find((d) => d.id === docId)
+    if (!doc) return
+    const nLots = submission.lots.filter((l) => (l.docId ?? docs[0]?.id) === docId).length
+    if (!confirm(`Retirer « ${doc.fileName} » et ses ${nLots} lot(s) ? Les autres documents sont conservés.`)) return
+    const keep = (x: { docId?: string }) => (x.docId ?? docs[0]?.id) !== docId
+    onUpdate({
+      ...submission,
+      documents: docs.filter((d) => d.id !== docId),
+      pdfFileName: undefined,
+      pdfData: undefined,
+      zones: submission.zones.filter(keep),
+      lots: submission.lots.filter(keep),
+    })
   }
 
   function resetAll() {
-    if (!confirm('Réinitialiser le PDF, les zones et les lots de cette soumission ? Les informations de chantier sont conservées.')) return
-    onUpdate({ ...submission, pdfFileName: undefined, pdfData: undefined, zones: [], lots: [] })
+    if (!confirm('Réinitialiser tous les PDF, les zones et les lots de cette soumission ? Les informations de chantier sont conservées.')) return
+    onUpdate({ ...submission, documents: [], pdfFileName: undefined, pdfData: undefined, zones: [], lots: [] })
   }
+
+  const docs = submissionDocs(submission)
 
   const zonesByColor = {
     jaune: submission.zones.filter((z) => z.color === 'jaune').length,
@@ -209,18 +250,19 @@ export default function ExtractionTab({
       </div>
 
       <div className="card">
-        <h3 className="font-semibold text-slate-800 mb-1">Importer votre soumission (PDF)</h3>
+        <h3 className="font-semibold text-slate-800 mb-1">Importer vos soumissions (PDF)</h3>
         <p className="text-sm text-slate-500 mb-4">
           Le fichier reste local à votre navigateur. L'outil détecte les zones surlignées (jaune = fourniture
           uniquement, toute autre couleur = fourniture et pose) et regroupe automatiquement les articles d'un même
-          sous-chapitre en un seul lot.
+          sous-chapitre en un seul lot. Un même projet peut avoir
+          plusieurs soumissions (ex. BA et MA) : importez-les ensemble ou l'une après l'autre, chacune garde ses propres lots.
         </p>
         <div
           className="border-2 border-dashed border-indigo-200 rounded-xl p-10 text-center bg-indigo-50/40"
           onDragOver={(e) => e.preventDefault()}
           onDrop={onDrop}
         >
-          <p className="text-slate-600 mb-3">📄 Glissez-déposez votre PDF ici, ou</p>
+          <p className="text-slate-600 mb-3">📄 Glissez-déposez vos PDF ici (un ou plusieurs), ou</p>
           <button className="btn-secondary" onClick={() => fileInputRef.current?.click()}>
             Choisir un fichier
           </button>
@@ -228,10 +270,12 @@ export default function ExtractionTab({
             ref={fileInputRef}
             type="file"
             accept="application/pdf"
+            multiple
             className="hidden"
             onChange={(e) => {
-              const file = e.target.files?.[0]
-              if (file) handleFile(file)
+              const files = Array.from(e.target.files ?? [])
+              e.target.value = ''
+              if (files.length) handleFiles(files)
             }}
           />
           <p className="text-sm text-slate-500 mt-3">
@@ -239,14 +283,30 @@ export default function ExtractionTab({
               ? ocrProgress
                 ? `Analyse OCR en cours (page ${ocrProgress.page}/${ocrProgress.total})… ce PDF n'a pas de texte ni de surlignage natif exploitable, l'outil relit chaque page par reconnaissance optique - cela peut prendre plusieurs minutes.`
                 : 'Analyse en cours…'
-              : submission.pdfFileName
-                ? `Fichier: ${submission.pdfFileName}`
-                : 'Aucun fichier sélectionné'}
+              : docs.length === 0
+                ? 'Aucun fichier sélectionné'
+                : `${docs.length} document(s) importé(s)`}
           </p>
         </div>
+        {docs.length > 0 && (
+          <ul className="mt-4 space-y-2">
+            {docs.map((d) => (
+              <li key={d.id} className="flex items-center gap-3 text-sm bg-slate-50 rounded-lg px-3 py-2">
+                <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-semibold">{d.label}</span>
+                <span className="flex-1 truncate text-slate-700">{d.fileName}</span>
+                <span className="text-slate-500">
+                  {submission.lots.filter((l) => (l.docId ?? docs[0].id) === d.id).length} lot(s)
+                </span>
+                <button className="text-red-600 hover:underline" onClick={() => removeDocument(d.id)}>
+                  Retirer
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         {error && <p className="text-sm text-red-600 mt-3">{error}</p>}
         <button className="btn-danger mt-4" onClick={resetAll}>
-          ⟲ Réinitialiser le PDF, les zones et les lots
+          ⟲ Réinitialiser les PDF, les zones et les lots
         </button>
       </div>
 
@@ -274,6 +334,13 @@ export default function ExtractionTab({
       </div>
     </div>
   )
+}
+
+function uniqueLabel(label: string, taken: string[]): string {
+  if (!taken.includes(label)) return label
+  let n = 2
+  while (taken.includes(`${label} ${n}`)) n++
+  return `${label} ${n}`
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {

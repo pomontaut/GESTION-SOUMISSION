@@ -55,6 +55,7 @@ export interface DetectedZone {
   cfcCode: string // e.g. "241"
   text: string
   color: 'jaune' | 'autre'
+  docId?: string // document d'origine (absent = premier document)
 }
 
 export interface SupplierAssignment {
@@ -101,6 +102,15 @@ export interface Lot {
   emailSubject?: string
   emailBody?: string
   emailGeneratedAt?: string
+  docId?: string // document d'origine : les n° de pages se rapportent à ce PDF (absent = premier document)
+}
+
+/** Un PDF de soumission (un même projet peut en avoir plusieurs, ex. BA et MA). */
+export interface SubmissionDocument {
+  id: string
+  label: string // court, ex. « BA », « MA »
+  fileName: string
+  data: ArrayBuffer
 }
 
 export interface Submission {
@@ -109,6 +119,8 @@ export interface Submission {
   createdAt: string
   updatedAt: string
   info: SubmissionInfo
+  documents?: SubmissionDocument[]
+  /** Anciennes soumissions (un seul PDF) : lues comme premier document, voir documents.ts */
   pdfFileName?: string
   pdfData?: ArrayBuffer
   zones: DetectedZone[]

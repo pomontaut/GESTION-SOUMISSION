@@ -3,6 +3,7 @@ import type { DetectedZone, Lot, PrestationType, Submission, SupplierRecord } fr
 import { uid } from '../types'
 import { listSuppliers, saveSupplier } from '../storage'
 import { extractLotPdf } from '../pdf/extractPages'
+import { docForLot, docLabelForLot } from '../documents'
 import { ALL_CATEGORIES } from '../data/suppliers'
 import { anyEmailSent, exportTrackingGrid } from '../export/trackingGrid'
 import { detectLotHeterogeneity, topCategoryFor } from '../data/categorize'
@@ -50,6 +51,10 @@ export default function LotsTab({
   function mergeChecked() {
     const toMerge = submission.lots.filter((l) => checked.has(l.id))
     if (toMerge.length < 2) return
+    if (new Set(toMerge.map((l) => l.docId ?? '')).size > 1) {
+      alert('Impossible de fusionner des lots issus de documents différents (leurs n° de pages se rapportent à des PDF distincts).')
+      return
+    }
     const base = toMerge[0]
     const merged: Lot = {
       ...base,
@@ -126,6 +131,9 @@ export default function LotsTab({
                   <span className={`px-1.5 py-0.5 rounded ${lot.validated ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`}>
                     {lot.validated ? 'Validé' : 'Proposé'}
                   </span>
+                  {docLabelForLot(submission, lot) && (
+                    <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 font-semibold">{docLabelForLot(submission, lot)}</span>
+                  )}
                   <span>p.{lot.pages.join(', ')}</span>
                   <span>· {lot.positionCount} position(s)</span>
                   <span>· {lot.prestationType === 'fourniture' ? 'Fourniture' : 'Fourniture+pose'}</span>
@@ -167,8 +175,8 @@ export default function LotsTab({
         )}
       </div>
 
-      {previewLot && submission.pdfData && (
-        <PdfPreviewModal lot={previewLot} pdfData={submission.pdfData} onClose={() => setPreviewLot(null)} />
+      {previewLot && docForLot(submission, previewLot) && (
+        <PdfPreviewModal lot={previewLot} pdfData={docForLot(submission, previewLot)!.data} onClose={() => setPreviewLot(null)} />
       )}
     </div>
   )
@@ -273,6 +281,7 @@ function SplitLotModal({
         subChapterTitle: lot.subChapterTitle,
         prestationType: lot.prestationType,
         pages,
+        docId: lot.docId,
         positionCount: groupZones.length,
         zoneIds: groupZones.map((z) => z.id),
         validated: false,
@@ -361,6 +370,7 @@ function LotDetail({
   onPreview: () => void
   onSplit: (newLots: Lot[], remainder: Lot | null) => void
 }) {
+  const docName = docLabelForLot(submission, lot)
   const [categoryInput, setCategoryInput] = useState('')
   const [newSupplier, setNewSupplier] = useState({ name: '', email: '', category: '' })
   const [pdfBusy, setPdfBusy] = useState(false)
@@ -417,15 +427,16 @@ function LotDetail({
   }
 
   async function generateLotPdf() {
-    if (!submission.pdfData) return
+    const lotDoc = docForLot(submission, lot)
+    if (!lotDoc) return
     setPdfBusy(true)
     try {
-      const bytes = await extractLotPdf(submission.pdfData, lot.pages)
+      const bytes = await extractLotPdf(lotDoc.data, lot.pages)
       const blob = new Blob([bytes as BlobPart], { type: 'application/pdf' })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `${lot.cfcCode}-${lot.chapterCode}${lot.subChapterCode ? '-' + lot.subChapterCode : ''}-p${lot.pages[0]}.pdf`
+      a.download = `${docLabelForLot(submission, lot) ? docLabelForLot(submission, lot) + '-' : ''}${lot.cfcCode}-${lot.chapterCode}${lot.subChapterCode ? '-' + lot.subChapterCode : ''}-p${lot.pages[0]}.pdf`
       a.click()
       URL.revokeObjectURL(url)
     } finally {
@@ -520,7 +531,7 @@ function LotDetail({
         </div>
         <p className="text-sm text-slate-500 mt-3">
           Chapitre {lot.chapterCode || '—'} {lot.chapterTitle}
-          {lot.subChapterCode ? ` · Sous-chapitre ${lot.subChapterCode} ${lot.subChapterTitle}` : ''} · Pages{' '}
+          {lot.subChapterCode ? ` · Sous-chapitre ${lot.subChapterCode} ${lot.subChapterTitle}` : ''} · {docName ? `Document ${docName} · ` : ''}Pages{' '}
           {lot.pages.join(', ')} · {lot.positionCount} position(s)
         </p>
         <div className="flex gap-2 mt-4">
@@ -691,7 +702,7 @@ function LotDetail({
       <div className="card">
         <h3 className="font-semibold text-slate-800 mb-3">Générer la demande</h3>
         <div className="flex gap-2 mb-3">
-          <button className="btn-secondary" onClick={generateLotPdf} disabled={!submission.pdfData || pdfBusy}>
+          <button className="btn-secondary" onClick={generateLotPdf} disabled={!docForLot(submission, lot) || pdfBusy}>
             📄 {pdfBusy ? 'Génération...' : "Générer le PDF du lot (pages d'origine)"}
           </button>
           <button className="btn-primary" onClick={generateEmail} disabled={lot.suppliers.length === 0}>

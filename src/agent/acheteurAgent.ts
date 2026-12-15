@@ -1,6 +1,7 @@
 import knowledge from './acheteurKnowledge.md?raw'
 import { extractLotPdf } from '../pdf/extractPages'
 import type { Lot, Submission } from '../types'
+import { docForLot } from '../documents'
 
 import type { TcoResult } from './acheteurTypes'
 export type { TcoResult } from './acheteurTypes'
@@ -161,8 +162,9 @@ export async function generateTco(
   })
 
   onStatus('Préparation du besoin…')
-  if (submission.pdfData && lot.pages.length) {
-    const besoin = await extractLotPdf(submission.pdfData, lot.pages)
+  const lotDoc = docForLot(submission, lot)
+  if (lotDoc && lot.pages.length) {
+    const besoin = await extractLotPdf(lotDoc.data, lot.pages)
     content.push({ type: 'text', text: `BESOIN — soumission, lot ${lot.cfcCode} :` })
     content.push(fileBlock(besoin, 'application/pdf', `Besoin lot ${lot.cfcCode}`))
   }

@@ -5,6 +5,8 @@ Application web (React + TypeScript + Vite) pour :
 2. gérer les lots, catégories et fournisseurs, et générer un e-mail groupé (Cci) avec le PDF du lot ;
 3. suivre les offres reçues par lot/fournisseur (dashboard) et exporter en CSV/JSON.
 
+Un même projet peut avoir plusieurs soumissions (ex. BA et MA) : plusieurs PDF dans l'onglet 1, chaque lot garde son document d'origine (pastille BA/MA).
+
 Toutes les données (soumissions, fournisseurs, PDF) restent stockées localement dans le navigateur (IndexedDB) — rien n'est envoyé à un serveur.
 
 ## Développement

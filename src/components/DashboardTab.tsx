@@ -3,6 +3,7 @@ import type { FollowUpEntry, Lot, Submission } from '../types'
 import { MODELS, generateTco, getApiKey, getModel, setApiKey, setModel } from '../agent/acheteurAgent'
 import { anyEmailSent, exportTrackingGrid } from '../export/trackingGrid'
 import { exportTcoExcel } from '../export/tcoExcel'
+import { docLabelForLot } from '../documents'
 
 /** Seules les consultations réellement envoyées apparaissent dans le suivi. */
 const sentFollowUp = (lot: Lot) => lot.followUp.filter((f) => f.status === 'envoye')
@@ -95,9 +96,10 @@ export default function DashboardTab({
   }
 
   function exportJson() {
-    const { pdfData: _pdfData, ...base } = submission
+    const { pdfData: _pdfData, documents: _documents, ...base } = submission
     const rest = {
       ...base,
+      documents: submission.documents?.map(({ data: _d, ...d }) => d),
       lots: base.lots.map((l) => ({
         ...l,
         followUp: l.followUp.map(({ offerData: _offer, ...f }) => f),
@@ -212,7 +214,9 @@ export default function DashboardTab({
               {lot.prestationType === 'fourniture' ? 'Fourniture' : 'Fourniture + pose'} · {lot.suppliers.length} fournisseur(s) ·{' '}
               {sentFollowUp(lot).filter((f) => f.offeredAmount).length}/{sentFollowUp(lot).length} offre(s) reçue(s)
             </span>
-            <span className="text-xs text-slate-400 ml-auto">pages {lot.pages.join(', ')}</span>
+            <span className="text-xs text-slate-400 ml-auto">
+              {docLabelForLot(submission, lot) ? `${docLabelForLot(submission, lot)} · ` : ''}pages {lot.pages.join(', ')}
+            </span>
             <button
               className="btn-primary"
               disabled={Boolean(tcoBusy[lot.id]) || !lot.followUp.some((f) => f.offerData)}
