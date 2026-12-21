@@ -1,5 +1,5 @@
 import type { Lot, Submission } from '../types'
-import type { TcoResult } from '../agent/acheteurTypes'
+import type { GrilleResult } from './fillGrille'
 import { extractLotPdf } from '../pdf/extractPages'
 import { toBase64 } from '../pdf/base64'
 
@@ -11,7 +11,7 @@ export async function runTcoAgent(
   lot: Lot,
   submission: Submission,
   onStatus: (msg: string) => void,
-): Promise<TcoResult> {
+): Promise<GrilleResult> {
   onStatus('Préparation du besoin…')
   let besoinPdfBase64: string | undefined
   if (submission.pdfData && lot.pages.length) {
@@ -58,7 +58,7 @@ export async function runTcoAgent(
     const job = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(job.error ?? `Suivi impossible (${res.status})`)
     if (job.status === 'error') throw new Error(job.error ?? "Échec de l'agent")
-    if (job.status === 'done') return job.result as TcoResult
+    if (job.status === 'done') return job.result as GrilleResult
     onStatus(job.progress ?? 'Analyse en cours…')
   }
 }

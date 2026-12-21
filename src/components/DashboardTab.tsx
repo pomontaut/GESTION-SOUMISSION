@@ -8,7 +8,7 @@ import GridView from './GridView'
 import { exportTrackingGrid, hasGridData } from '../export/trackingGrid'
 import { generateTcoWorkbook, tcoFilename } from '../tco/generateTco'
 import { runTcoAgent } from '../tco/runTcoAgent'
-import { exportTcoExcel } from '../export/tcoExcel'
+import { exportTcoGrille } from '../tco/fillGrille'
 import PdfPreviewModal from './PdfPreviewModal'
 import RelanceModal, { type RelanceTarget } from './RelanceModal'
 
@@ -217,9 +217,9 @@ export default function DashboardTab({
     setGeneratingTcoId(lot.id)
     try {
       if (lot.followUp.some((f) => f.offerFileId)) {
-        // Offres jointes : l'agent acheteur les lit et produit le TCO synthétique (format de référence).
+        // Offres jointes : l'agent acheteur les lit et remplit la grille « Tableau comparatif vierge Test 2 ».
         const tco = await runTcoAgent(lot, submission, setTcoStatus)
-        await exportTcoExcel(tco, tcoFilename(lot))
+        await exportTcoGrille(tco, tcoFilename(lot))
       } else {
         // Aucune offre jointe : comparatif de suivi simple, à partir des montants saisis.
         downloadBlobFile(await generateTcoWorkbook(lot, submission), tcoFilename(lot))
