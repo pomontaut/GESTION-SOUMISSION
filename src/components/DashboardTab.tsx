@@ -12,9 +12,6 @@ import { exportTcoExcel } from '../export/tcoExcel'
 import PdfPreviewModal from './PdfPreviewModal'
 import RelanceModal, { type RelanceTarget } from './RelanceModal'
 
-// Adresse du projet Claude « AGENT TCO » (variable Railway VITE_AGENT_TCO_URL, lue à la construction du site).
-const AGENT_TCO_URL = (import.meta.env.VITE_AGENT_TCO_URL as string | undefined)?.trim() || ''
-
 // Fournisseur à qui la consultation a réellement été envoyée (statut Envoyé, ou date d'envoi saisie
 // pour un envoi fait hors de l'outil).
 function sentFollowUp(lot: Lot): FollowUpEntry[] {
@@ -336,11 +333,6 @@ export default function DashboardTab({
               >
                 📊 {generatingTcoId === lot.id ? tcoStatus || 'Génération...' : 'Générer un TCO'}
               </button>
-              {AGENT_TCO_URL && (
-                <a className="btn-secondary !py-1" href={AGENT_TCO_URL} target="_blank" rel="noopener noreferrer">
-                  🤖 Agent TCO
-                </a>
-              )}
               <button className="btn-secondary !py-1" onClick={() => onEditLot(lot.id)}>
                 ✎ Modifier fournisseurs / e-mail
               </button>
