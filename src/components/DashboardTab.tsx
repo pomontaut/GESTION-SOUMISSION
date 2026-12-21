@@ -4,6 +4,9 @@ import { MODELS, generateTco, getApiKey, getModel, setApiKey, setModel } from '.
 import { anyEmailSent, exportTrackingGrid } from '../export/trackingGrid'
 import { exportTcoExcel } from '../export/tcoExcel'
 
+// Adresse du projet Claude « AGENT TCO » (variable Railway VITE_AGENT_TCO_URL, lue à la construction du site).
+const AGENT_TCO_URL = (import.meta.env.VITE_AGENT_TCO_URL as string | undefined)?.trim() || ''
+
 /** Seules les consultations réellement envoyées apparaissent dans le suivi. */
 const sentFollowUp = (lot: Lot) => lot.followUp.filter((f) => f.status === 'envoye')
 
@@ -213,6 +216,11 @@ export default function DashboardTab({
               {sentFollowUp(lot).filter((f) => f.offeredAmount).length}/{sentFollowUp(lot).length} offre(s) reçue(s)
             </span>
             <span className="text-xs text-slate-400 ml-auto">pages {lot.pages.join(', ')}</span>
+            {AGENT_TCO_URL && (
+              <a className="btn-secondary" href={AGENT_TCO_URL} target="_blank" rel="noopener noreferrer" title="Ouvre le projet Claude « AGENT TCO » dans un nouvel onglet">
+                🤖 Agent TCO
+              </a>
+            )}
             <button
               className="btn-primary"
               disabled={Boolean(tcoBusy[lot.id]) || !lot.followUp.some((f) => f.offerData)}
