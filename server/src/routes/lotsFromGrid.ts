@@ -53,8 +53,8 @@ router.post('/', async (req, res) => {
         max_tokens: 16000,
         system,
         tools: [TOOL],
-        tool_choice: { type: 'tool', name: TOOL.name },
-        messages: [{ role: 'user', content: JSON.stringify({ projet: projectName, grille: grid, positions: zones }) }],
+        tool_choice: { type: 'auto' },
+        messages: [{ role: 'user', content: `Restitue le résultat UNIQUEMENT en appelant l'outil ${TOOL.name}.\n` + JSON.stringify({ projet: projectName, grille: grid, positions: zones }) }],
       }),
     })
     if (!r.ok) throw new Error(`API Anthropic ${r.status} : ${(await r.text()).slice(0, 300)}`)
